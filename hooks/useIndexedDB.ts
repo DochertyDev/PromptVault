@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 
 const DB_NAME = 'PromptVaultDB';
 const STORE_NAME = 'promptvault_store';
@@ -43,9 +43,13 @@ async function snapshot(key: string): Promise<Snapshot> {
       const store = tx.objectStore(STORE_NAME);
       const data = store.get(key);
       const revision = store.get(revisionKey(key));
-      tx.oncomplete = () => resolve({
-        primary: JSON.stringify(data.result), revision: revision.result ?? 0, backup: readBackup(key),
-      });
+      tx.oncomplete = () => {
+        try {
+          resolve({ primary: JSON.stringify(data.result), revision: revision.result ?? 0, backup: readBackup(key) });
+        } catch (error) {
+          reject(error);
+        }
+      };
       tx.onabort = () => reject(tx.error);
     });
   } catch {
@@ -57,12 +61,39 @@ async function snapshot(key: string): Promise<Snapshot> {
 
 type Recovery<T> = { value: T; problem: Problem; alternative?: T };
 
-function restore<T extends unknown[]>({ primary, revision, backup }: Snapshot, initial: T): Recovery<T> {
+// Validate the fields consumed by the views. Broken links are still readable
+// records and must survive recovery even when the referenced collection is lost.
+function readable(key: string, rows: unknown): rows is unknown[] {
+  const text = (value: unknown) => typeof value === 'string';
+  const optional = (value: unknown) => value === undefined || text(value);
+  const flag = (value: unknown) => value === undefined || typeof value === 'boolean';
+  return Array.isArray(rows) && rows.every(row => {
+    if (!key.startsWith('pv_')) return true;
+    if (!row || !text(row.id) || !row.id) return false;
+    switch (key) {
+      case 'pv_categories': return text(row.name) && optional(row.icon);
+      case 'pv_prompts':
+        return text(row.title) && text(row.content) && text(row.categoryId) &&
+          Array.isArray(row.tags) && row.tags.every(text) && flag(row.isFavorite) && flag(row.isTemplate) &&
+          Number.isFinite(row.createdAt) && Number.isFinite(row.updatedAt);
+      case 'pv_workflows':
+        return text(row.name) && optional(row.description) &&
+          Number.isFinite(row.createdAt) && Number.isFinite(row.updatedAt);
+      case 'pv_workflow_steps':
+        return text(row.workflowId) && text(row.promptId) && Number.isFinite(row.order) &&
+          optional(row.titleOverride) && optional(row.notes);
+      default: return false;
+    }
+  });
+}
+
+function restore<T extends unknown[]>(key: string, { primary, revision, backup }: Snapshot, initial: T): Recovery<T> {
   const stored = primary === undefined ? undefined : JSON.parse(primary);
+  const primaryReadable = readable(key, stored);
   const valid = revision !== undefined && Number.isSafeInteger(revision) && revision >= 0 &&
-    revision < Number.MAX_SAFE_INTEGER && (primary === undefined ? revision === 0 : Array.isArray(stored));
-  // Never substitute starter content for inaccessible or damaged user data.
-  const readonly: Recovery<T> = { value: Array.isArray(stored) ? stored : [], problem: 'unverified' } as Recovery<T>;
+    revision < Number.MAX_SAFE_INTEGER && (primary === undefined ? revision === 0 : primaryReadable);
+  // Only a verified absence of both records permits starter content.
+  const readonly: Recovery<T> = { value: (primaryReadable ? stored : []) as T, problem: 'unverified' };
   if (backup === undefined) return readonly;
   if (backup === null) {
     if (!valid) return readonly;
@@ -75,28 +106,60 @@ function restore<T extends unknown[]>({ primary, revision, backup }: Snapshot, i
   } catch {
     return readonly;
   }
+  const rows = parsed?.pending === true ? parsed.value : parsed;
+  if (!readable(key, rows)) return readonly;
+  const uncertain: Recovery<T> = primaryReadable ? { ...readonly, alternative: rows as T } :
+    { value: rows as T, problem: 'unverified' };
+  if (!valid) return uncertain;
   if (Array.isArray(parsed)) {
-    if (primary === undefined) return { value: parsed as T, problem: valid ? 'pending' : 'unverified' };
-    if (!valid) return readonly;
+    if (primary === undefined) return { value: parsed as T, problem: 'pending' };
     if (JSON.stringify(parsed) === primary) return { value: stored, problem: null };
-    // Legacy plain arrays have no ordering until the first versioned commit.
-    if (revision === 0) return { ...readonly, alternative: parsed as T };
-    return { value: stored, problem: 'primary' };
+    // Legacy arrays have no ordering until the first versioned commit.
+    return revision === 0 ? uncertain : { value: stored, problem: 'primary' };
   }
-  if (parsed?.pending !== true || !Array.isArray(parsed.value) ||
-      (parsed.base !== undefined && typeof parsed.base !== 'string') ||
+  if ((parsed.base !== undefined && typeof parsed.base !== 'string') ||
       (parsed.revision !== undefined && (!Number.isSafeInteger(parsed.revision) || parsed.revision < 0))) {
-    return readonly;
+    return uncertain;
   }
   const baseRevision = parsed.revision ?? 0;
-  if (valid && baseRevision === revision && parsed.base === primary) {
+  if (baseRevision === revision && parsed.base === primary) {
     return { value: parsed.value, problem: 'pending' };
   }
   // A later durable commit supersedes even a pending edit with identical base contents.
-  if (valid && revision > baseRevision) return { value: stored, problem: 'primary' };
-  // Missing base, divergent history or unavailable primary. Preserve both copies.
-  return primary === undefined ? { value: parsed.value, problem: 'unverified' } :
-    { ...readonly, alternative: parsed.value };
+  return revision > baseRevision ? { value: stored, problem: 'primary' } : uncertain;
+}
+
+export type RecoveryFile = { label: string; data: string; extension: 'json' | 'txt' };
+
+function recoveryFiles<T extends unknown[]>(key: string, state: Recovery<T> & { source?: Snapshot }) {
+  const files: RecoveryFile[] = [];
+  if (!state.source) return files;
+  if (!state.problem) {
+    if (state.source.primary !== undefined) files.push({ label: 'Visible JSON', data: state.source.primary, extension: 'json' });
+    return files;
+  }
+  const { primary, backup } = state.source;
+  const visible = JSON.stringify(state.value);
+  function add(label: string, data: string) {
+    if (!files.some(file => file.data === data)) files.push({ label, data, extension: 'json' });
+  }
+  // An empty placeholder for unreadable data is not a recovered collection.
+  if (primary === visible || (backup != null && state.value.length)) add('Visible JSON', visible);
+  if (primary !== undefined) add('Primary JSON', primary);
+  if (backup != null) {
+    try {
+      const parsed = JSON.parse(backup);
+      if (parsed?.pending === true && readable(key, parsed.value)) {
+        add('Backup JSON', JSON.stringify(parsed.value));
+      } else {
+        add('Backup JSON', JSON.stringify(parsed));
+      }
+    } catch {
+      files.push({ label: 'Raw backup text', data: backup, extension: 'txt' });
+    }
+  }
+  if (state.problem === 'error' && state.alternative) add('Unsaved JSON', JSON.stringify(state.alternative));
+  return files;
 }
 
 // Acquire collection locks in one order so overlapping imports cannot deadlock.
@@ -114,6 +177,7 @@ type Write = {
   key: string;
   expected: Snapshot;
   value: unknown;
+  checkOnly: boolean;
   finish: (source: Snapshot | null, problem: Problem, offerExport?: boolean) => void;
 };
 
@@ -149,7 +213,8 @@ async function compareAndPut(writes: Write[]) {
           }
         }
         try {
-          for (const { key, expected, value } of writes) {
+          for (const { key, expected, value, checkOnly } of writes) {
+            if (checkOnly) continue;
             store.put(value, key);
             store.put(expected.revision! + 1, revisionKey(key));
           }
@@ -165,9 +230,11 @@ async function compareAndPut(writes: Write[]) {
   }
 }
 
-async function commit(writes: Write[], locked: boolean) {
+async function commit(changes: Write[], locked: boolean) {
+  // A referenced collection participates in the comparison without being rewritten.
+  const writes = changes.filter(change => !change.checkOnly);
   try {
-    const conflict = await compareAndPut(writes);
+    const conflict = await compareAndPut(changes);
     if (conflict) {
       conflict.finish(null, 'conflict');
       return false;
@@ -176,11 +243,13 @@ async function commit(writes: Write[], locked: boolean) {
     // localStorage cannot atomically replace multiple collections.
     if (!locked || writes.length !== 1) throw error;
     const { key, expected, value, finish } = writes[0];
-    const actual = await snapshot(key);
-    if (actual.revision === undefined || actual.backup === undefined) throw error;
-    if (!matches(expected, actual)) {
-      finish(null, 'conflict');
-      return false;
+    for (const change of changes) {
+      const actual = await snapshot(change.key);
+      if (actual.revision === undefined || actual.backup === undefined) throw error;
+      if (!matches(change.expected, actual)) {
+        change.finish(null, 'conflict');
+        return false;
+      }
     }
     const backup = JSON.stringify({
       pending: true, base: expected.primary, revision: expected.revision, token: crypto.randomUUID(), value,
@@ -220,7 +289,9 @@ export function commitTogether(...changes: Change[]): Promise<boolean> {
       return await withLocks(writes.map(write => write.key), locked => commit(writes, locked));
     } catch (error) {
       console.warn('Unable to save vault', error);
-      writes[0].finish(null, 'error', writes.length === 1);
+      for (const write of writes) {
+        if (!write.checkOnly) write.finish(null, 'error', true);
+      }
       return false;
     }
   });
@@ -244,7 +315,7 @@ function useIndexedDB<T extends unknown[]>(key: string, initialValue: T) {
     const id = ++generation.current;
     const source = await withLocks([key], () => snapshot(key)).catch(() => snapshot(key));
     if (generation.current !== id) return;
-    publish({ key, source, ...restore(source, initialValue) });
+    publish({ key, source, ...restore(key, source, initialValue) });
   }
 
   useEffect(() => {
@@ -253,7 +324,7 @@ function useIndexedDB<T extends unknown[]>(key: string, initialValue: T) {
     return () => { generation.current++; };
   }, [key]);
 
-  function stage(update: T | ((val: T) => T)): Change {
+  function stage(update: T | ((val: T) => T), checkOnly = false): Change {
     const id = generation.current;
     const stale = current.current !== state;
     function prepare(): Write | undefined {
@@ -267,7 +338,7 @@ function useIndexedDB<T extends unknown[]>(key: string, initialValue: T) {
       try {
         const value = update instanceof Function ? update(before.value) : update;
         return {
-          key, expected: before.source, value,
+          key, expected: before.source, value, checkOnly,
           finish(source, problem, offerExport) {
             if (id === generation.current) publish(source ? { key, value, source, problem } :
               { ...before, problem, alternative: offerExport ? value : undefined });
@@ -280,9 +351,11 @@ function useIndexedDB<T extends unknown[]>(key: string, initialValue: T) {
     return { queue: writes, prepare };
   }
 
+  const files = useMemo(() => recoveryFiles(key, state), [key, state]);
   const setValue = (update: T | ((val: T) => T)) => commitTogether(stage(update));
   return [state.value, setValue, state.key === key && !!state.source, state.problem, reload, stage,
-    { problem: state.problem, reload, retry: () => setValue(state.value), alternative: state.alternative }] as const;
+    { problem: state.problem, reload, retry: () => setValue(state.value), alternative: state.alternative,
+      guard: () => stage(state.value, true), files }] as const;
 }
 
 export default useIndexedDB;

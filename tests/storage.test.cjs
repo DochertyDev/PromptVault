@@ -429,6 +429,7 @@ test('both writes fail honestly with attempted data available for export', async
   assert.equal(await save(a, ['draft']), false);
   assert.equal(a()[3], 'error');
   assert.deepEqual(a()[6].alternative, ['draft']);
+  assert.deepEqual(JSON.parse(a()[6].files.find(file => file.label === 'Unsaved JSON').data), ['draft']);
   assert.deepEqual((await client())()[0], ['first']);
   t.mock.restoreAll();
   await act(() => a()[4]());
@@ -479,4 +480,138 @@ test('no readable copy never passes off samples as a recovered vault', async t =
   assert.deepEqual(probe.latest()[0], []);
   assert.equal(probe.latest()[3], 'unverified');
   assert.equal(await save(probe.latest, ['unsafe']), false);
+});
+
+// Exercise the actual App handlers with the storage hook and fake IndexedDB.
+// Child views are placeholders so tests can call their public callbacks.
+const appModule = {};
+const appSource = ts.transpileModule(fs.readFileSync('App.tsx', 'utf8'), {
+  fileName: 'App.tsx',
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+}).outputText;
+function loadAppModule(name) {
+  if (name === './hooks/useIndexedDB') return exportsObject;
+  if (name.startsWith('./components/')) {
+    const view = name.split('/').pop();
+    return { default: view, [view]: view };
+  }
+  if (name.startsWith('./utils/')) return { searchByQuery: () => [] };
+  if (name === 'uuid') return { v4: () => 'new-id' };
+  return require(name);
+}
+new Function('require', 'exports', appSource)(loadAppModule, appModule);
+
+const promptRow = { id: 'p', title: 'Synthetic', content: 'Text', tags: ['a; b', ' c '],
+  categoryId: 'c', isFavorite: false, isTemplate: false, createdAt: 1, updatedAt: 2 };
+const vault = {
+  pv_prompts: [promptRow],
+  pv_categories: [{ id: 'c', name: 'Category' }],
+  pv_workflows: [{ id: 'w', name: 'Workflow', description: '', createdAt: 1, updatedAt: 2 }],
+  pv_workflow_steps: [{ id: 's', workflowId: 'w', promptId: 'p', order: 1, notes: 'Keep' }],
+};
+
+async function mountVault(primary = {}, overrides = {}) {
+  const backup = setup();
+  Object.assign(window, { confirm: () => true, addEventListener() {}, removeEventListener() {} });
+  for (const [key, rows] of Object.entries(vault)) {
+    await databaseValue(key, primary[key] ?? rows, true);
+    backup.set(key, JSON.stringify(overrides[key] ?? rows));
+  }
+  let root;
+  await act(() => { root = create(React.createElement(appModule.default)); });
+  await until(() => root.root.findAllByType('main').length > 0);
+  const view = name => root.root.findByType(name).props;
+  const click = async name => act(() => root.root.findAllByType('button')
+    .find(button => button.children.join('') === name).props.onClick());
+  return { view, click, backup, root };
+}
+
+test('invalid primary records cannot hide or overwrite a readable backup', async () => {
+  for (const invalid of [{}, [null], [{ ...promptRow, tags: [null] }]]) {
+    const { view } = await mountVault({ pv_prompts: invalid });
+    assert.deepEqual(view('PromptCard').prompt, promptRow);
+    await act(() => view('PromptCard').onDelete('p'));
+    assert.deepEqual(await databaseValue('pv_prompts'), invalid);
+    assert.deepEqual(await databaseValue('pv_workflow_steps'), vault.pv_workflow_steps);
+  }
+});
+
+test('recovery JSON keeps both prompt copies and workflows with unresolved references', async t => {
+  const other = [{ ...promptRow, id: 'other' }];
+  let blob;
+  t.mock.method(URL, 'createObjectURL', value => { blob = value; return 'blob:test'; });
+  global.document = { createElement: () => ({ click() {} }) };
+  t.after(() => { delete global.document; });
+  const { click } = await mountVault({}, { pv_prompts: other });
+  await click('Visible JSON');
+  assert.deepEqual(JSON.parse(await blob.text()), vault.pv_prompts);
+  await click('Backup JSON');
+  assert.deepEqual(JSON.parse(await blob.text()), other);
+  const unresolved = await mountVault({ pv_prompts: [] }, { pv_prompts: [], pv_workflows: 'invalid' });
+  await unresolved.click('Visible JSON');
+  assert.deepEqual(JSON.parse(await blob.text()), vault.pv_workflows);
+});
+
+test('read-only dependencies prevent partial prompt, bulk, category and workflow deletion', async () => {
+  const { view, click } = await mountVault({}, { pv_workflow_steps: 'invalid', pv_prompts: vault.pv_prompts });
+  await act(() => view('PromptCard').onDelete('p'));
+  assert.deepEqual(await databaseValue('pv_prompts'), vault.pv_prompts);
+  await act(() => view('PromptCard').onSelect('p'));
+  await act(() => view('BulkActionsBar').onDelete());
+  assert.deepEqual(await databaseValue('pv_prompts'), vault.pv_prompts);
+  await click('Workflows');
+  await act(() => view('WorkflowList').onDelete('w'));
+  assert.deepEqual(await databaseValue('pv_workflows'), vault.pv_workflows);
+  const category = await mountVault({}, { pv_prompts: 'invalid' });
+  await act(() => category.view('Sidebar').onDeleteCategory('c'));
+  assert.deepEqual(await databaseValue('pv_categories'), vault.pv_categories);
+});
+
+test('healthy dependent deletions update both collections', async () => {
+  const { view } = await mountVault();
+  await act(() => view('Sidebar').onDeleteCategory('c'));
+  assert.deepEqual(await databaseValue('pv_categories'), []);
+  assert.equal((await databaseValue('pv_prompts'))[0].categoryId, '');
+  await act(() => view('PromptCard').onDelete('p'));
+  assert.deepEqual(await databaseValue('pv_prompts'), []);
+  assert.deepEqual(await databaseValue('pv_workflow_steps'), []);
+});
+
+test('a stale category blocks assignment without rewriting the category or the prompts', async () => {
+  const { view } = await mountVault();
+  await databaseValue('pv_categories', [], true);
+  await act(() => view('PromptCard').onSelect('p'));
+  await act(() => view('BulkMoveModal').onApply('c'));
+  assert.deepEqual(await databaseValue('pv_categories'), []);
+  assert.deepEqual(await databaseValue('pv_prompts'), vault.pv_prompts);
+  assert.equal(await databaseValue('pv_prompts:revision'), undefined);
+});
+
+test('a failed dependent deletion exports both attempted collections and preserves prior copies', async t => {
+  const { view, backup, root } = await mountVault();
+  const store = require('fake-indexeddb').IDBObjectStore.prototype;
+  const put = store.put;
+  t.mock.method(store, 'put', function(value, key) {
+    if (key === 'pv_workflow_steps') full();
+    return put.call(this, value, key);
+  });
+  await act(() => view('PromptCard').onDelete('p'));
+  for (const key of ['pv_prompts', 'pv_workflow_steps']) {
+    assert.deepEqual(await databaseValue(key), vault[key]);
+    assert.deepEqual(JSON.parse(backup.get(key)), vault[key]);
+    assert.equal(await databaseValue(key + ':revision'), undefined);
+  }
+  assert.equal(root.root.findAllByType('button').filter(b => b.children.includes('Unsaved JSON')).length, 2);
+});
+
+test('bad step members stay read-only and downloadable without reaching the workflow view', async () => {
+  const backup = setup();
+  const raw = [null, ...vault.pv_workflow_steps];
+  backup.set('pv_workflow_steps', JSON.stringify(raw));
+  const probe = await mount('pv_workflow_steps', []);
+  await until(() => probe.latest()[2]);
+  assert.equal(probe.latest()[3], 'unverified');
+  assert.deepEqual(probe.latest()[0], []);
+  assert.equal(await save(probe.latest, []), false);
+  assert.deepEqual(JSON.parse(probe.latest()[6].files[0].data), raw);
 });
