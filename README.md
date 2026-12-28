@@ -48,7 +48,7 @@ PromptVault
 
 ## 📄 Overview
 
-PromptVault is a client-side web application designed to help users efficiently manage and organize their collection of AI prompts, creative writing snippets, code examples, or any text-based content. Built with a focus on speed and user experience, it provides a centralized and intuitive interface to store, categorize, tag, search, and retrieve your valuable prompts. All data is securely stored locally in your browser, ensuring privacy and offline accessibility.
+PromptVault is a client-side web application designed to help users efficiently manage and organize their collection of AI prompts, creative writing snippets, code examples, or any text-based content. Built with a focus on speed and user experience, it provides a centralized and intuitive interface to store, categorize, tag, search, and retrieve your valuable prompts. Your vault stays in your browser. See the storage and offline limits below.
 
 In addition to prompt management, PromptVault supports **Workflows** — a way to bundle multiple prompts into ordered, step-by-step sequences that can be run interactively. This makes it easy to build repeatable AI processes, multi-step content pipelines, and structured prompt chains without leaving the app.
 
@@ -68,7 +68,7 @@ This tool is ideal for developers, writers, marketers, and anyone who frequently
 -   **CSV Import & Export:** Export all prompts (or a selected subset) to CSV for backup or sharing. Import prompts from a CSV file with automatic category creation.
 -   **Workflows:** Bundle prompts into named, ordered sequences. Run them step-by-step with the interactive Workflow Runner, including template variable filling per step.
 -   **Workflow Import & Export:** Export individual workflows or your entire workflow collection as CSV. Re-import previously exported workflows with automatic prompt matching and creation.
--   **Client-Side Persistence:** All prompts, categories, and workflows are automatically saved in your browser using IndexedDB, ensuring data is available even after closing the application.
+-   **Client-Side Persistence:** PromptVault saves prompts, categories, workflows and steps in IndexedDB and keeps a localStorage backup when available.
 -   **Copy to Clipboard:** Easily copy prompt content with a single click, with visual confirmation feedback.
 
 ## 🚀 Quick Start (Local Development)
@@ -164,7 +164,7 @@ PromptVault is designed for intuitive use. Here's a basic guide to get started:
 -   **React:** A JavaScript library for building user interfaces.
 -   **TypeScript:** A strongly typed superset of JavaScript that compiles to plain JavaScript.
 -   **Vite:** A fast frontend build tool that provides a rapid development experience.
--   **Tailwind CSS:** A utility-first CSS framework for rapidly building custom designs.
+-   **Tailwind CSS:** Vite runs Tailwind through PostCSS at build time. The app bundles the Highlight.js GitHub Dark theme and uses installed Inter or the system sans-serif font.
 -   **Lucide React:** A collection of beautiful open-source icons.
 -   **uuid:** A library for generating unique identifiers.
 -   **react-markdown:** A React component to render Markdown.
@@ -172,9 +172,10 @@ PromptVault is designed for intuitive use. Here's a basic guide to get started:
 
 ## 🔒 Security Notes
 
-PromptVault is a purely client-side application. It does not include a backend server, user authentication, or any mechanisms for data transmission over the network.
+PromptVault has no vault server or account sync.
 
--   **Local Data Storage:** All your prompts, categories, and workflows are stored exclusively within your browser's IndexedDB. This means your data never leaves your device and is not accessible to external servers or services.
+-   **Local storage:** IndexedDB is the primary store. PromptVault also copies each collection to localStorage. If a save fails, the latest change may exist only in localStorage. If the backup fails, it may be stale. Follow the recovery banner and download available copies before clearing data or resolving conflicts. Both stores belong to the same browser profile and site origin.
+-   **Offline use:** Once the app and vault have loaded, you can search, edit and save prompts and work with workflows in that open tab without a connection, provided browser storage is available. Reloading or reopening may require a connection to fetch the app files. There is no service worker. Remote images in your Markdown and external links may also need a connection.
 -   **No Authentication:** Since data is stored locally, there is no user authentication system. Access to your prompts is controlled by access to your local browser profile.
 -   **No External APIs:** The application does not interact with any external APIs for data storage or retrieval, further enhancing data privacy.
 -   **Browser Security:** The security of your data primarily depends on the security of your web browser and operating system. Ensure your browser is up-to-date and your system is protected.
@@ -188,7 +189,7 @@ Contributors can run storage regressions with `node --test tests/storage.test.cj
 This is a client-side, static web application with no complex dependencies or backend. Therefore, extensive troubleshooting is generally not required.
 
 **Issue**: Prompts, categories, or workflows disappear after clearing browser data.
-- **Solution**: All data is stored in IndexedDB. Clearing your browser's site data will permanently delete your saved content. There is no recovery mechanism, so regularly export your prompts and workflows using the built-in CSV export features as a backup.
+- **Solution**: Clearing site data can erase both IndexedDB and the localStorage backup. Regularly export prompts and workflows as CSV and keep the files outside the browser.
 
 **Issue**: Workflow import fails with an error about missing columns.
 - **Solution**: Ensure you are using the **Import** button on the **Workflows** tab, not the prompt Import button on the Prompts tab. Workflow CSVs and prompt CSVs use different column structures and have separate import flows.
@@ -221,4 +222,4 @@ We welcome contributions from the community! If you have suggestions for improve
 
 ## ⚠️ Disclaimer
 
-PromptVault is a client-side application designed for personal use. All data is stored locally in your browser's IndexedDB and is not transmitted to external servers. Users are solely responsible for managing their local data, including implementing their own backup strategies for important prompts and workflows. This tool is provided "as is," without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and non-infringement. In no event shall the authors or copyright holders be liable for any claim, damages, or other liability, whether in an action of contract, tort, or otherwise, arising from, out of, or in connection with the software or the use or other dealings in the software.
+PromptVault is a client-side application designed for personal use. The vault uses IndexedDB and a localStorage backup in your browser. Users are solely responsible for managing their local data, including implementing their own backup strategies for important prompts and workflows. This tool is provided "as is," without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and non-infringement. In no event shall the authors or copyright holders be liable for any claim, damages, or other liability, whether in an action of contract, tort, or otherwise, arising from, out of, or in connection with the software or the use or other dealings in the software.
