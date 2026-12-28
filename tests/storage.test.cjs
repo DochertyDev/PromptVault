@@ -24,10 +24,10 @@ function setup() {
   global.indexedDB = new IDBFactory();
   const backup = new Map();
   // CI runs Node 22, which has no native Web Locks.
-  let queue = Promise.resolve();
-  const locks = { request: (_name, run) => {
-    const result = queue.then(run);
-    queue = result.catch(() => {});
+  const queues = new Map();
+  const locks = { request: (name, run) => {
+    const result = (queues.get(name) ?? Promise.resolve()).then(run);
+    queues.set(name, result.catch(() => {}));
     return result;
   } };
   global.window = { navigator: { locks }, localStorage: {
@@ -220,19 +220,19 @@ test('concurrent edits have one winner and stale functional updates cannot resur
   assert.deepEqual((await client())()[0], []);
 });
 
-test('backup-only clients serialize saves and reject a stale deletion reversal', async () => {
+test('backup-only clients can read but cannot verify the primary for a write', async () => {
   const backup = setup();
   backup.set('vault', JSON.stringify(['old']));
   const open = indexedDB.open;
   indexedDB.open = () => { throw new Error('storage unavailable'); };
   const a = await client(), b = await client();
   await act(async () => {
-    assert.deepEqual(await Promise.all([a()[1]([]), b()[1](['old', 'extra'])]), [true, false]);
+    assert.deepEqual(await Promise.all([a()[1]([]), b()[1](['old', 'extra'])]), [false, false]);
   });
-  assert.deepEqual((await client())()[0], []);
-  assert.equal(b()[3], 'conflict');
+  assert.deepEqual((await client())()[0], ['old']);
+  assert.equal(b()[3], 'unverified');
   indexedDB.open = open;
-  assert.deepEqual((await client())()[0], []);
+  assert.deepEqual((await client())()[0], ['old']);
 });
 
 test('without Web Locks, IndexedDB serializes writes and backup-only saves fail closed', async () => {
@@ -247,6 +247,103 @@ test('without Web Locks, IndexedDB serializes writes and backup-only saves fail 
   indexedDB.open = () => { throw new Error('storage unavailable'); };
   const offline = await client();
   assert.equal(await save(offline, ['unsafe']), false);
-  assert.equal(offline()[3], 'error');
+  assert.equal(offline()[3], 'unverified');
   assert.equal(backup.has('vault'), false);
+});
+
+test('pending addition stays deleted when the primary returns to its previous content and backup fails', async () => {
+  setup();
+  const a = await client();
+  await save(a, ['Seed']);
+  const store = require('fake-indexeddb').IDBObjectStore.prototype;
+  const put = store.put;
+  try {
+    store.put = () => { throw new DOMException('full', 'QuotaExceededError'); };
+    assert.equal(await save(a, ['Seed', 'Ghost']), true);
+  } finally {
+    store.put = put;
+  }
+  const b = await client();
+  assert.deepEqual(b()[0], ['Seed', 'Ghost']);
+  window.localStorage.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+  assert.equal(await save(b, ['Seed']), true);
+  const reopened = await client();
+  const stale = await save(a, rows => [...rows, 'Stale']);
+  assert.deepEqual(reopened()[0], ['Seed']);
+  assert.equal(stale, false);
+  assert.deepEqual((await client())()[0], ['Seed']);
+});
+
+test('missing access to either store cannot silently supersede unseen data', async () => {
+  const backup = setup();
+  await databaseValue('vault', ['primary'], true);
+  backup.set('vault', JSON.stringify(['older']));
+  const get = window.localStorage.getItem;
+  window.localStorage.getItem = () => { throw new Error('blocked'); };
+  const primaryOnly = await client();
+  assert.equal(await save(primaryOnly, ['unsafe']), false);
+  window.localStorage.getItem = get;
+  indexedDB.open = () => { throw new Error('blocked'); };
+  assert.equal(await save(await client(), ['unsafe']), false);
+  assert.deepEqual(JSON.parse(backup.get('vault')), ['older']);
+});
+
+test('malformed pending data cannot become an editable collection', async () => {
+  const backup = setup();
+  backup.set('vault', JSON.stringify({pending: true, value: {}}));
+  const a = await client();
+  assert.deepEqual(a()[0], []);
+  assert.equal(a()[3], 'unverified');
+  assert.equal(await save(a, ['unsafe']), false);
+  assert.equal(await databaseValue('vault'), undefined);
+});
+
+test('a stale category aborts every dependent import, including workflows and steps', async () => {
+  setup();
+  const clients = [];
+  for (const key of ['prompts', 'workflows', 'steps', 'categories']) {
+    const probe = await mount(key, []);
+    await until(() => probe.latest()[2]);
+    clients.push(probe.latest);
+  }
+  await databaseValue('categories', ['Elsewhere'], true);
+  await act(async () => {
+    const updates = clients.map(latest => latest()[5](['import']));
+    assert.equal(await exportsObject.commitTogether(...updates), false);
+  });
+  for (const key of ['prompts', 'workflows', 'steps']) assert.equal(await databaseValue(key), undefined);
+  assert.deepEqual(await databaseValue('categories'), ['Elsewhere']);
+  await act(() => clients[3]()[4]());
+  await act(async () => {
+    const updates = clients.map(latest => latest()[5]([...latest()[0], 'import']));
+    assert.equal(await exportsObject.commitTogether(...updates), true);
+  });
+  for (const key of ['prompts', 'workflows', 'steps']) assert.deepEqual(await databaseValue(key), ['import']);
+  assert.deepEqual(await databaseValue('categories'), ['Elsewhere', 'import']);
+});
+
+test('a failed dependent put rolls back the entire import without publishing partial backups', async () => {
+  const backup = setup();
+  const categories = await mount('categories', []);
+  const prompts = await mount('prompts', []);
+  await until(() => categories.latest()[2] && prompts.latest()[2]);
+  const store = require('fake-indexeddb').IDBObjectStore.prototype;
+  const put = store.put;
+  try {
+    store.put = function(value, key) {
+      if (key === 'prompts') throw new DOMException('full', 'QuotaExceededError');
+      return put.call(this, value, key);
+    };
+    await act(async () => {
+      assert.equal(await exportsObject.commitTogether(
+        categories.latest()[5](['new']), prompts.latest()[5](['prompt'])
+      ), false);
+    });
+  } finally {
+    store.put = put;
+  }
+  assert.equal(categories.latest()[3], 'error');
+  assert.equal(await databaseValue('categories'), undefined);
+  assert.equal(await databaseValue('prompts'), undefined);
+  assert.equal(backup.size, 0);
 });

@@ -13,7 +13,7 @@ import WorkflowEditorModal from './components/WorkflowEditorModal';
 import AddPromptToWorkflowModal from './components/AddPromptToWorkflowModal';
 import WorkflowRunnerModal from './components/WorkflowRunnerModal';
 import WorkflowImportResultModal from './components/WorkflowImportResultModal';
-import useIndexedDB from './hooks/useIndexedDB';
+import useIndexedDB, { commitTogether } from './hooks/useIndexedDB';
 import {
   Prompt,
   Category,
@@ -100,10 +100,10 @@ const reindexWorkflowSteps = (steps: WorkflowStep[]): WorkflowStep[] => {
 };
 
 const App: React.FC = () => {
-  const [categories, setCategories, categoriesLoaded, categoriesProblem, reloadCategories] = useIndexedDB<Category[]>('pv_categories', INITIAL_CATEGORIES);
-  const [prompts, setPrompts, promptsLoaded, promptsProblem, reloadPrompts] = useIndexedDB<Prompt[]>('pv_prompts', INITIAL_PROMPTS);
-  const [workflows, setWorkflows, workflowsLoaded, workflowsProblem, reloadWorkflows] = useIndexedDB<Workflow[]>('pv_workflows', []);
-  const [workflowSteps, setWorkflowSteps, workflowStepsLoaded, workflowStepsProblem, reloadWorkflowSteps] = useIndexedDB<WorkflowStep[]>('pv_workflow_steps', []);
+  const [categories, setCategories, categoriesLoaded, categoriesProblem, reloadCategories, stageCategories] = useIndexedDB<Category[]>('pv_categories', INITIAL_CATEGORIES);
+  const [prompts, setPrompts, promptsLoaded, promptsProblem, reloadPrompts, stagePrompts] = useIndexedDB<Prompt[]>('pv_prompts', INITIAL_PROMPTS);
+  const [workflows, setWorkflows, workflowsLoaded, workflowsProblem, reloadWorkflows, stageWorkflows] = useIndexedDB<Workflow[]>('pv_workflows', []);
+  const [workflowSteps, setWorkflowSteps, workflowStepsLoaded, workflowStepsProblem, reloadWorkflowSteps, stageWorkflowSteps] = useIndexedDB<WorkflowStep[]>('pv_workflow_steps', []);
 
   const conflict = [
     { problem: promptsProblem, reload: reloadPrompts, label: 'Prompts' },
@@ -494,11 +494,11 @@ const App: React.FC = () => {
         categories
       );
 
-      const saved = await Promise.all([
-        setCategories(updatedCategories),
-        setPrompts([...prompts, ...importedPrompts]),
-      ]);
-      if (saved.includes(false)) {
+      const saved = await commitTogether(
+        stageCategories(updatedCategories),
+        stagePrompts([...prompts, ...importedPrompts]),
+      );
+      if (!saved) {
         if (fileInputRef.current) fileInputRef.current.value = '';
         return;
       }
@@ -536,13 +536,13 @@ const App: React.FC = () => {
         result,
       } = importWorkflowsFromCSV(csvContent, workflows, workflowSteps, prompts, categories);
 
-      const saved = await Promise.all([
-        setWorkflows(updatedWorkflows),
-        setWorkflowSteps(updatedSteps),
-        setPrompts(updatedPrompts),
-        setCategories(updatedCategories),
-      ]);
-      if (saved.includes(false)) {
+      const saved = await commitTogether(
+        stageWorkflows(updatedWorkflows),
+        stageWorkflowSteps(updatedSteps),
+        stagePrompts(updatedPrompts),
+        stageCategories(updatedCategories),
+      );
+      if (!saved) {
         if (workflowFileInputRef.current) workflowFileInputRef.current.value = '';
         return;
       }
@@ -769,9 +769,12 @@ const App: React.FC = () => {
       {conflict && (
         <div role="alert" className="fixed top-3 left-1/2 -translate-x-1/2 z-[100] w-[94%] max-w-lg rounded-xl bg-zinc-900 border border-amber-400 p-4 shadow-xl text-sm">
           <p className="font-semibold text-amber-300">
-            {conflict.label} {conflict.problem === 'conflict' ? 'changed in another tab.' : 'could not be saved.'}
+            {conflict.label} {conflict.problem === 'unverified' ? 'are read-only.' :
+              conflict.problem === 'conflict' ? 'changed in another tab.' : 'could not be saved.'}
           </p>
-          <p className="my-2">Your change wasn’t saved. Reload the latest data here, then retry. Open prompt drafts will stay in the editor.</p>
+          <p className="my-2">{conflict.problem === 'unverified'
+            ? 'The latest data could not be verified. Check browser storage access, then reload here before saving.'
+            : 'Your change wasn’t saved. Reload the latest data here, then retry. Open prompt drafts will stay in the editor.'}</p>
           <button className="rounded-lg bg-accent text-black font-medium px-3 py-2" onClick={conflict.reload}>
             Reload latest
           </button>

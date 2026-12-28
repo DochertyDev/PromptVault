@@ -16,29 +16,15 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
-async function readDatabase<T>(key: string): Promise<T | undefined> {
-  const db = await openDatabase();
-  try {
-    return await new Promise<T | undefined>((resolve, reject) => {
-      const transaction = db.transaction(STORE_NAME, 'readonly');
-      const request = transaction.objectStore(STORE_NAME).get(key);
-      transaction.oncomplete = () => resolve(request.result);
-      transaction.onabort = () => reject(transaction.error || request.error);
-      transaction.onerror = () => reject(transaction.error || request.error);
-    });
-  } finally {
-    db.close();
-  }
-}
-
-// Compare the exact stored snapshots, not the in-memory defaults (sample prompts
-// have per-tab timestamps). A failed primary write also changes the backup token.
+// Keep legacy arrays readable. A separate counter advances in the same transaction
+// even when an edit returns the collection to its previous contents.
+const revisionKey = (key: string) => key + ':revision';
 type Snapshot = {
   primary: string | undefined;
-  available: boolean;
+  revision: number | undefined;
   backup: string | null | undefined;
 };
-type Problem = 'conflict' | 'error' | null;
+type Problem = 'conflict' | 'error' | 'unverified' | null;
 
 function readBackup(key: string) {
   try {
@@ -49,57 +35,100 @@ function readBackup(key: string) {
 }
 
 async function snapshot(key: string): Promise<Snapshot> {
+  let db: IDBDatabase | undefined;
   try {
-    const primary = JSON.stringify(await readDatabase(key));
-    return { primary, available: true, backup: readBackup(key) };
+    db = await openDatabase();
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    return await new Promise<Snapshot>((resolve, reject) => {
+      const store = tx.objectStore(STORE_NAME);
+      const data = store.get(key);
+      const revision = store.get(revisionKey(key));
+      tx.oncomplete = () => resolve({
+        primary: JSON.stringify(data.result), revision: revision.result ?? 0, backup: readBackup(key),
+      });
+      tx.onabort = () => reject(tx.error);
+    });
   } catch {
-    return { primary: undefined, available: false, backup: readBackup(key) };
+    return { primary: undefined, revision: undefined, backup: readBackup(key) };
+  } finally {
+    db?.close();
   }
 }
 
-function restore<T>(source: Snapshot, initial: T): T {
-  const { primary, backup } = source;
-  if (backup) {
-    try {
-      const parsed = JSON.parse(backup);
-      // A pending backup belongs only to the primary it was based on.
-      if (parsed?.pending === true) {
-        if (primary === undefined || parsed.base === primary) return parsed.value;
-      } else if (primary === undefined) return parsed;
-    } catch {
-      console.warn('Unable to parse vault backup');
+function restore<T>({ primary, revision, backup }: Snapshot, initial: T): T {
+  if (backup !== null && backup !== undefined) {
+    const parsed = JSON.parse(backup);
+    if (parsed?.pending === true) {
+      if (!Array.isArray(parsed.value) || (parsed.base !== undefined && typeof parsed.base !== 'string') ||
+          (parsed.revision !== undefined && !Number.isSafeInteger(parsed.revision))) {
+        throw new Error('Invalid pending collection');
+      }
+      // Unversioned pending backups predate the first versioned commit.
+      if (revision === undefined || ((parsed.revision ?? 0) === revision && parsed.base === primary)) {
+        return parsed.value;
+      }
+    } else if (primary === undefined) {
+      if (!Array.isArray(parsed)) throw new Error('Invalid collection backup');
+      return parsed as T;
     }
   }
   return primary === undefined ? initial : JSON.parse(primary);
 }
 
-// Web Locks cover both stores, including the gap after a transaction aborts.
-// Without them we can still compare and put inside IndexedDB, but cannot
-// safely perform a separate localStorage write.
-async function withLock<T>(key: string, run: (locked: boolean) => Promise<T>): Promise<T> {
+// Acquire collection locks in one order so overlapping imports cannot deadlock.
+async function withLocks<T>(keys: string[], run: (locked: boolean) => Promise<T>): Promise<T> {
   const locks = window.navigator?.locks;
-  return locks ? locks.request('PromptVault:' + key, () => run(true)) : run(false);
+  if (!locks) return run(false);
+  if (new Set(keys).size !== keys.length) throw new Error('Duplicate collection');
+  keys.sort();
+  const next = (i: number): Promise<T> => i === keys.length ? run(true) :
+    locks.request('PromptVault:' + keys[i], () => next(i + 1));
+  return next(0);
 }
 
-async function compareAndPut<T>(key: string, expected: Snapshot, value: T) {
+type Write = {
+  key: string;
+  expected: Snapshot;
+  value: unknown;
+  finish: (source: Snapshot | null, problem: Problem) => void;
+};
+
+function matches(expected: Snapshot, actual: Snapshot) {
+  return expected.revision === actual.revision && expected.primary === actual.primary &&
+    expected.backup === actual.backup;
+}
+
+async function compareAndPut(writes: Write[]) {
   const db = await openDatabase();
   try {
-    return await new Promise<boolean>((resolve, reject) => {
+    return await new Promise<Write | undefined>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const request = store.get(key);
-      let matched = false;
-      request.onsuccess = () => {
+      const reads = writes.map(write => ({
+        write, data: store.get(write.key), revision: store.get(revisionKey(write.key)),
+      }));
+      let conflict: Write | undefined;
+      // All reads have completed when the final request succeeds. Validate every
+      // dependency before issuing any puts, while this transaction is still active.
+      reads[reads.length - 1].revision.onsuccess = () => {
+        for (const { write, data, revision } of reads) {
+          if (!matches(write.expected, {
+            primary: JSON.stringify(data.result), revision: revision.result ?? 0, backup: readBackup(write.key),
+          })) {
+            conflict = write;
+            return;
+          }
+        }
         try {
-          if (!expected.available || JSON.stringify(request.result) !== expected.primary ||
-              readBackup(key) !== expected.backup) return;
-          store.put(value, key);
-          matched = true;
+          for (const { key, expected, value } of writes) {
+            store.put(value, key);
+            store.put(expected.revision! + 1, revisionKey(key));
+          }
         } catch {
           tx.abort();
         }
       };
-      tx.oncomplete = () => resolve(matched);
+      tx.oncomplete = () => resolve(conflict);
       tx.onabort = () => reject(tx.error);
     });
   } finally {
@@ -107,23 +136,31 @@ async function compareAndPut<T>(key: string, expected: Snapshot, value: T) {
   }
 }
 
-function commit<T>(key: string, expected: Snapshot, value: T) {
-  return withLock(key, async locked => {
-    const primary = JSON.stringify(value);
-    try {
-      if (!await compareAndPut(key, expected, value)) return null;
-    } catch (error) {
-      if (!locked || expected.backup === undefined) throw error;
-      const latest = await snapshot(key);
-      if (latest.available !== expected.available || latest.primary !== expected.primary ||
-          latest.backup !== expected.backup) return null;
-      const previous = !latest.available && latest.backup && JSON.parse(latest.backup);
-      const base = latest.available ? latest.primary :
-        previous?.pending ? previous.base : latest.backup ?? undefined;
-      const backup = JSON.stringify({ pending: true, base, value });
-      window.localStorage.setItem(key, backup);
-      return { ...latest, backup };
+async function commit(writes: Write[], locked: boolean) {
+  try {
+    const conflict = await compareAndPut(writes);
+    if (conflict) {
+      conflict.finish(null, 'conflict');
+      return false;
     }
+  } catch (error) {
+    // localStorage cannot atomically replace multiple collections.
+    if (!locked || writes.length !== 1) throw error;
+    const { key, expected, value, finish } = writes[0];
+    if (!matches(expected, await snapshot(key))) {
+      finish(null, 'conflict');
+      return false;
+    }
+    const backup = JSON.stringify({
+      pending: true, base: expected.primary, revision: expected.revision, token: crypto.randomUUID(), value,
+    });
+    window.localStorage.setItem(key, backup);
+    finish({ ...expected, backup }, null);
+    return true;
+  }
+
+  for (const { key, expected, value, finish } of writes) {
+    const primary = JSON.stringify(value);
     let backup = expected.backup;
     if (locked) {
       try {
@@ -133,8 +170,31 @@ function commit<T>(key: string, expected: Snapshot, value: T) {
         console.warn('Unable to update vault backup', error);
       }
     }
-    return { primary, available: true, backup };
+    finish({ primary, revision: expected.revision! + 1, backup }, null);
+  }
+  return true;
+}
+
+type Change = { queue: { current: Promise<void> }; prepare: () => Write | undefined };
+
+export function commitTogether(...changes: Change[]): Promise<boolean> {
+  const saved = Promise.all(changes.map(change => change.queue.current)).then(async () => {
+    const writes: Write[] = [];
+    for (const change of changes) {
+      const write = change.prepare();
+      if (!write) return false;
+      writes.push(write);
+    }
+    try {
+      return await withLocks(writes.map(write => write.key), locked => commit(writes, locked));
+    } catch (error) {
+      console.warn('Unable to save vault', error);
+      writes[0].finish(null, 'error');
+      return false;
+    }
   });
+  for (const change of changes) change.queue.current = saved.then(() => {});
+  return saved;
 }
 
 function useIndexedDB<T>(key: string, initialValue: T) {
@@ -151,11 +211,16 @@ function useIndexedDB<T>(key: string, initialValue: T) {
 
   async function reload() {
     const id = ++generation.current;
+    const source = await withLocks([key], () => snapshot(key)).catch(() => snapshot(key));
+    if (generation.current !== id) return;
+    // Reading only one store cannot rule out a newer commit in the other.
+    const verified = source.revision !== undefined && Number.isSafeInteger(source.revision) &&
+      source.revision >= 0 && source.revision < Number.MAX_SAFE_INTEGER && source.backup !== undefined;
     try {
-      const source = await withLock(key, () => snapshot(key)).catch(() => snapshot(key));
-      if (generation.current === id) publish({ key, value: restore(source, initialValue), source, problem: null });
+      const value = restore(source, initialValue);
+      publish({ key, value, source, problem: verified ? null : 'unverified' });
     } catch {
-      if (generation.current === id) publish({ ...current.current, problem: 'error' });
+      publish({ ...current.current, source, problem: 'unverified' });
     }
   }
 
@@ -165,35 +230,33 @@ function useIndexedDB<T>(key: string, initialValue: T) {
     return () => { generation.current++; };
   }, [key]);
 
-  function setValue(update: T | ((val: T) => T)): Promise<boolean> {
-    if (state.key !== key || !state.source || state.problem) return Promise.resolve(false);
+  function stage(update: T | ((val: T) => T)): Change {
     const id = generation.current;
     const stale = current.current !== state;
-    const write = writes.current.then(async () => {
+    function prepare(): Write | undefined {
       const before = current.current;
-      if (id !== generation.current || before.key !== key || !before.source || before.problem) return false;
-      // A replacement computed by an older render cannot use a newer baseline.
+      if (id !== generation.current || before.key !== key || !before.source || before.problem) return;
       if (stale || (!(update instanceof Function) && before !== state)) {
         publish({ ...before, problem: 'conflict' });
-        return false;
+        return;
       }
       try {
         const value = update instanceof Function ? update(before.value) : update;
-        const source = await commit(key, before.source, value);
-        if (id !== generation.current) return false;
-        publish(source ? { key, value, source, problem: null } : { ...before, problem: 'conflict' });
-        return !!source;
-      } catch (error) {
-        console.warn('Unable to save vault', error);
-        if (id === generation.current) publish({ ...before, problem: 'error' });
-        return false;
+        return {
+          key, expected: before.source, value,
+          finish(source, problem) {
+            if (id === generation.current) publish(source ? { key, value, source, problem } : { ...before, problem });
+          },
+        };
+      } catch {
+        publish({ ...before, problem: 'error' });
       }
-    });
-    writes.current = write.then(() => {});
-    return write;
+    }
+    return { queue: writes, prepare };
   }
 
-  return [state.value, setValue, state.key === key && !!state.source, state.problem, reload] as const;
+  const setValue = (update: T | ((val: T) => T)) => commitTogether(stage(update));
+  return [state.value, setValue, state.key === key && !!state.source, state.problem, reload, stage] as const;
 }
 
 export default useIndexedDB;

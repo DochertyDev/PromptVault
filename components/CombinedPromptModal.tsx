@@ -31,6 +31,7 @@ export function CombinedPromptModal({
   mode = 'view',
 }: CombinedPromptModalProps) {
   const [isEditing, setIsEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -82,9 +83,10 @@ export function CombinedPromptModal({
 
   const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!title.trim() || !content.trim()) {
+    if (saving || !title.trim() || !content.trim()) {
       return;
     }
+    setSaving(true);
     const saved = await onSave({
       id: prompt?.id,
       title,
@@ -93,7 +95,7 @@ export function CombinedPromptModal({
       tags: tags.split(',').map(t => t.trim()).filter(Boolean),
       isFavorite,
       isTemplate
-    });
+    }).finally(() => setSaving(false));
     if (!saved) return;
     setIsEditing(false);
     onClose();
@@ -118,7 +120,7 @@ export function CombinedPromptModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-      <div className="bg-black-100 border border-black-300 w-full max-w-4xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
+      <div inert={saving} aria-busy={saving} className="bg-black-100 border border-black-300 w-full max-w-4xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-black-300 flex-shrink-0">
           <div className="flex-1 pr-4">
@@ -298,7 +300,7 @@ export function CombinedPromptModal({
                 className="px-6 py-2 bg-accent hover:bg-accent-hover text-black rounded-lg font-medium shadow-lg shadow-accent/20 flex items-center gap-2 transition-all"
               >
                 <Save className="w-4 h-4" />
-                Save Prompt
+                {saving ? 'Saving…' : 'Save Prompt'}
               </button>
             </>
           ) : prompt ? (
