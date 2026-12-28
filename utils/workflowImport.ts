@@ -121,8 +121,10 @@ export function importWorkflowsFromCSV(
       const template = row[idxPromptIsTemplate]?.trim().toLowerCase();
       const isTemplate = template === 'true' ? true : template === 'false' ? false : undefined;
       const hasBody = !!promptContent.trim();
-      // A legacy row may depend on a later ID-bearing row with the same fields.
-      const priority = !hasBody ? 3 : isTemplate === undefined ? 2 : fileId ? 0 : 1;
+      // Resolve all ID definitions before legacy rows, even without template flags.
+      // Within each group, explicit settings precede partial references.
+      const group = !hasBody ? 4 : fileId ? 0 : 2;
+      const priority = group + (isTemplate === undefined ? 1 : 0);
       return { row, fileId, promptTitle, promptContent, isTemplate, hasBody, priority };
     }));
 

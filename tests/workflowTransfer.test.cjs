@@ -83,3 +83,32 @@ test('a partial file reference cannot guess between conflicting settings or use 
   assert.deepEqual(resolved(data).map(p => p.isTemplate), [true, false]);
   assert.equal(data.result.warnings.filter(w => /ambiguous/i.test(w)).length, 2);
 });
+
+const mixedHeader = 'workflow_name,prompt_title,prompt_content,prompt_id';
+const x = 'x,Review,Alpha,x';
+const y = 'y,Review,Alpha,y';
+const legacy = 'Legacy,Review,Alpha,';
+
+for (const rows of [[x, legacy, y], [x, y, legacy], [legacy, y, x]]) {
+  test(`ambiguous legacy step is skipped regardless of position (${rows.indexOf(legacy) + 1})`, () => {
+    const data = read([mixedHeader, ...rows].join('\n'));
+    const names = data.workflowSteps.map(step => data.workflows.find(w => w.id === step.workflowId).name);
+    assert.deepEqual(names.sort(), ['x', 'y']);
+    assert.equal(new Set(resolved(data)).size, 2);
+    assert.match(data.result.warnings.join(' '), /Legacy.*ambiguous.*skipped/i);
+  });
+}
+
+test('a legacy template flag cannot preempt two ID definitions with missing flags', () => {
+  const data = read([mixedHeader + ',prompt_is_template', x + ',', legacy + ',false', y + ','].join('\n'));
+  assert.match(data.result.warnings.join(' '), /Legacy.*ambiguous/i);
+  assert.equal(new Set(resolved(data)).size, 3);
+});
+
+test('legacy row shares a unique ID-backed definition across workflows', () => {
+  const data = read([mixedHeader, legacy, x, 'Shared,Review,Alpha,x'].join('\n'));
+  assert.equal(data.result.stepsImported, 3);
+  assert.equal(data.result.promptsCreated, 1);
+  assert.equal(new Set(resolved(data)).size, 1);
+  assert.deepEqual(data.result.warnings, []);
+});
