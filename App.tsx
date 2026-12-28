@@ -13,7 +13,7 @@ import WorkflowEditorModal from './components/WorkflowEditorModal';
 import AddPromptToWorkflowModal from './components/AddPromptToWorkflowModal';
 import WorkflowRunnerModal from './components/WorkflowRunnerModal';
 import WorkflowImportResultModal from './components/WorkflowImportResultModal';
-import useIndexedDB, { commitTogether } from './hooks/useIndexedDB';
+import useIndexedDB, { commitTogether, type RecoveryFile } from './hooks/useIndexedDB';
 import {
   Prompt,
   Category,
@@ -99,18 +99,30 @@ const reindexWorkflowSteps = (steps: WorkflowStep[]): WorkflowStep[] => {
   );
 };
 
-const App: React.FC = () => {
-  const [categories, setCategories, categoriesLoaded, categoriesProblem, reloadCategories, stageCategories] = useIndexedDB<Category[]>('pv_categories', INITIAL_CATEGORIES);
-  const [prompts, setPrompts, promptsLoaded, promptsProblem, reloadPrompts, stagePrompts] = useIndexedDB<Prompt[]>('pv_prompts', INITIAL_PROMPTS);
-  const [workflows, setWorkflows, workflowsLoaded, workflowsProblem, reloadWorkflows, stageWorkflows] = useIndexedDB<Workflow[]>('pv_workflows', []);
-  const [workflowSteps, setWorkflowSteps, workflowStepsLoaded, workflowStepsProblem, reloadWorkflowSteps, stageWorkflowSteps] = useIndexedDB<WorkflowStep[]>('pv_workflow_steps', []);
+// Recovery must not join collections or normalize fields through CSV.
+function downloadCollection(name: string, { data, label, extension }: RecoveryFile) {
+  const link = document.createElement('a');
+  const type = extension === 'json' ? 'application/json' : 'text/plain';
+  link.href = URL.createObjectURL(new Blob([data], { type }));
+  link.download = `promptvault-${name}-${label.split(' ')[0]}.${extension}`.toLowerCase().replaceAll(' ', '-');
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
 
-  const conflict = [
-    { problem: promptsProblem, reload: reloadPrompts, label: 'Prompts' },
-    { problem: categoriesProblem, reload: reloadCategories, label: 'Categories' },
-    { problem: workflowsProblem, reload: reloadWorkflows, label: 'Workflows' },
-    { problem: workflowStepsProblem, reload: reloadWorkflowSteps, label: 'Workflow steps' },
-  ].find(collection => collection.problem);
+const App: React.FC = () => {
+  const [categories, setCategories, categoriesLoaded, , , stageCategories, categoriesRecovery] = useIndexedDB<Category[]>('pv_categories', INITIAL_CATEGORIES);
+  const [prompts, setPrompts, promptsLoaded, , , stagePrompts, promptsRecovery] = useIndexedDB<Prompt[]>('pv_prompts', INITIAL_PROMPTS);
+  const [workflows, setWorkflows, workflowsLoaded, , , stageWorkflows, workflowsRecovery] = useIndexedDB<Workflow[]>('pv_workflows', []);
+  const [workflowSteps, , workflowStepsLoaded, , , stageWorkflowSteps, workflowStepsRecovery] = useIndexedDB<WorkflowStep[]>('pv_workflow_steps', []);
+
+  const collections = [
+    { ...promptsRecovery, label: 'Prompts' },
+    { ...categoriesRecovery, label: 'Categories' },
+    { ...workflowsRecovery, label: 'Workflows' },
+    { ...workflowStepsRecovery, label: 'Workflow steps' },
+  ];
+  const storageIssues = collections.filter(collection => collection.problem);
+  const showOverlay = storageIssues.some(({ problem }) => problem === 'error' || problem === 'conflict');
 
   const [mainView, setMainView] = useState<MainView>('prompts');
 
@@ -270,23 +282,24 @@ const App: React.FC = () => {
     return `${filteredPrompts.length} ${filteredPrompts.length === 1 ? 'prompt' : 'prompts'} found`;
   };
 
-  const touchWorkflow = (workflowId: string) => {
-    setWorkflows((current) =>
-      current.map((workflow) =>
+  const stageWorkflowTouch = (workflowId: string) =>
+    stageWorkflows(
+      workflows.map((workflow) =>
         workflow.id === workflowId
           ? { ...workflow, updatedAt: Date.now() }
           : workflow
       )
     );
-  };
 
   const handleAddCategory = (name: string) => {
     return setCategories([...categories, { id: uuidv4(), name }]);
   };
 
   const handleDeleteCategory = async (id: string) => {
-    if (!await setCategories(categories.filter((c) => c.id !== id))) return;
-    setPrompts(prompts.map((p) => (p.categoryId === id ? { ...p, categoryId: '' } : p)));
+    if (!await commitTogether(
+      stageCategories(categories.filter(c => c.id !== id)),
+      stagePrompts(prompts.map(p => p.categoryId === id ? { ...p, categoryId: '' } : p)),
+    )) return;
 
     if (selectedCategoryId === id) {
       setSelectedCategoryId(null);
@@ -295,6 +308,15 @@ const App: React.FC = () => {
 
   const handleEditCategory = (id: string, name: string) => {
     return setCategories(categories.map((c) => (c.id === id ? { ...c, name } : c)));
+  };
+
+  const saveCategorizedPrompts = (rows: Prompt[], categoryId: string) => {
+    if (!categoryId) return setPrompts(rows);
+    if (!categories.some(category => category.id === categoryId)) {
+      window.alert('This category is unavailable. Choose another category or leave it blank.');
+      return Promise.resolve(false);
+    }
+    return commitTogether(stagePrompts(rows), categoriesRecovery.guard());
   };
 
   const handleSavePrompt = async (promptData: Omit<Prompt, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => {
@@ -306,7 +328,7 @@ const App: React.FC = () => {
       }
       if (JSON.stringify(latest) !== JSON.stringify(promptModalPrompt) &&
           !window.confirm('This prompt changed. Replace the latest version with your draft?')) return false;
-      return setPrompts(
+      return saveCategorizedPrompts(
         prompts.map((p) => {
           if (p.id === promptData.id) {
             return {
@@ -322,7 +344,7 @@ const App: React.FC = () => {
             };
           }
           return p;
-        })
+        }), latest.categoryId === promptData.categoryId ? '' : promptData.categoryId
       );
     } else {
       const newPrompt: Prompt = {
@@ -337,15 +359,17 @@ const App: React.FC = () => {
         updatedAt: Date.now(),
       };
 
-      return setPrompts([newPrompt, ...prompts]);
+      return saveCategorizedPrompts([newPrompt, ...prompts], newPrompt.categoryId);
     }
   };
 
-  const handleDeletePrompt = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this prompt?')) return;
+  const deletePrompts = (ids: Set<string>) => commitTogether(
+    stagePrompts(prompts.filter(p => !ids.has(p.id))),
+    stageWorkflowSteps(reindexWorkflowSteps(workflowSteps.filter(step => !ids.has(step.promptId)))),
+  );
 
-    if (!await setPrompts((currentPrompts) => currentPrompts.filter((p) => p.id !== id))) return;
-    setWorkflowSteps((currentSteps) => reindexWorkflowSteps(currentSteps.filter((step) => step.promptId !== id)));
+  const handleDeletePrompt = async (id: string) => {
+    if (window.confirm('Are you sure you want to delete this prompt?')) await deletePrompts(new Set([id]));
   };
 
   const handleEditPrompt = (prompt: Prompt) => {
@@ -406,21 +430,17 @@ const App: React.FC = () => {
   const handleBulkDelete = async () => {
     if (!window.confirm(`Delete ${selectedPromptIds.size} prompt(s)?`)) return;
 
-    const idsToDelete = new Set(selectedPromptIds);
-    if (!await setPrompts(prompts.filter((p) => !idsToDelete.has(p.id)))) return;
-    setWorkflowSteps((currentSteps) =>
-      reindexWorkflowSteps(currentSteps.filter((step) => !idsToDelete.has(step.promptId)))
-    );
+    if (!await deletePrompts(selectedPromptIds)) return;
     setSelectedPromptIds(new Set());
   };
 
   const handleBulkMove = async (categoryId: string) => {
-    const saved = await setPrompts(
+    const saved = await saveCategorizedPrompts(
       prompts.map((p) =>
         selectedPromptIds.has(p.id)
           ? { ...p, categoryId, updatedAt: Date.now() }
           : p
-      )
+      ), categoryId
     );
     if (!saved) return false;
     setSelectedPromptIds(new Set());
@@ -617,8 +637,6 @@ const App: React.FC = () => {
       updatedAt: Date.now(),
     };
 
-    if (!await setWorkflows((current) => [newWorkflow, ...current])) return;
-
     if (pendingSelectedPromptIds.length > 0) {
       const uniquePromptIds = [...new Set(pendingSelectedPromptIds)];
       const newSteps: WorkflowStep[] = uniquePromptIds.map((promptId, index) => ({
@@ -628,10 +646,15 @@ const App: React.FC = () => {
         order: index + 1,
       }));
 
-      setWorkflowSteps((current) => [...current, ...newSteps]);
+      if (uniquePromptIds.some(id => !promptMap.has(id))) return;
+      if (!await commitTogether(
+        stageWorkflows([newWorkflow, ...workflows]),
+        stageWorkflowSteps([...workflowSteps, ...newSteps]),
+        promptsRecovery.guard(),
+      )) return;
       setSelectedPromptIds(new Set());
       setPendingSelectedPromptIds([]);
-    }
+    } else if (!await setWorkflows([newWorkflow, ...workflows])) return;
 
     setSelectedWorkflowId(newWorkflow.id);
     setMainView('workflows');
@@ -645,8 +668,10 @@ const App: React.FC = () => {
 
     if (!window.confirm(`Delete ${workflowName}?`)) return;
 
-    if (!await setWorkflows((current) => current.filter((item) => item.id !== workflowId))) return;
-    setWorkflowSteps((current) => current.filter((step) => step.workflowId !== workflowId));
+    if (!await commitTogether(
+      stageWorkflows(workflows.filter(item => item.id !== workflowId)),
+      stageWorkflowSteps(workflowSteps.filter(step => step.workflowId !== workflowId)),
+    )) return;
 
     if (selectedWorkflowId === workflowId) {
       setSelectedWorkflowId(null);
@@ -670,7 +695,8 @@ const App: React.FC = () => {
   const handleAddPromptsToWorkflow = async (promptIds: string[]) => {
     if (!workflowIdForPromptAdd || promptIds.length === 0) return;
 
-    const saved = await setWorkflowSteps((current) => {
+    if (promptIds.some(id => !promptMap.has(id)) || !workflows.some(w => w.id === workflowIdForPromptAdd)) return;
+    const steps = stageWorkflowSteps((current) => {
       const existingForWorkflow = current
         .filter((step) => step.workflowId === workflowIdForPromptAdd)
         .sort((a, b) => a.order - b.order);
@@ -690,8 +716,7 @@ const App: React.FC = () => {
       return [...current, ...newSteps];
     });
 
-    if (!saved) return;
-    touchWorkflow(workflowIdForPromptAdd);
+    if (!await commitTogether(steps, stageWorkflowTouch(workflowIdForPromptAdd), promptsRecovery.guard())) return;
     setShowAddPromptToWorkflowModal(false);
     setWorkflowIdForPromptAdd(null);
   };
@@ -700,15 +725,17 @@ const App: React.FC = () => {
     const step = workflowSteps.find((item) => item.id === stepId);
     if (!step) return;
 
-    setWorkflowSteps((current) => reindexWorkflowSteps(current.filter((item) => item.id !== stepId)));
-    touchWorkflow(step.workflowId);
+    return commitTogether(
+      stageWorkflowSteps(reindexWorkflowSteps(workflowSteps.filter(item => item.id !== stepId))),
+      stageWorkflowTouch(step.workflowId),
+    );
   };
 
   const handleMoveWorkflowStep = (stepId: string, direction: -1 | 1) => {
     const step = workflowSteps.find((item) => item.id === stepId);
     if (!step) return;
 
-    setWorkflowSteps((current) => {
+    const steps = stageWorkflowSteps((current) => {
       const workflowOnly = current
         .filter((item) => item.workflowId === step.workflowId)
         .sort((a, b) => a.order - b.order);
@@ -731,7 +758,7 @@ const App: React.FC = () => {
       return [...current.filter((item) => item.workflowId !== step.workflowId), ...reindexed];
     });
 
-    touchWorkflow(step.workflowId);
+    return commitTogether(steps, stageWorkflowTouch(step.workflowId));
   };
 
   const handleRunWorkflow = (workflow: Workflow) => {
@@ -766,20 +793,6 @@ const App: React.FC = () => {
 
   return (
     <div className="flex min-h-screen w-full bg-black text-zinc-100">
-      {conflict && (
-        <div role="alert" className="fixed top-3 left-1/2 -translate-x-1/2 z-[100] w-[94%] max-w-lg rounded-xl bg-zinc-900 border border-amber-400 p-4 shadow-xl text-sm">
-          <p className="font-semibold text-amber-300">
-            {conflict.label} {conflict.problem === 'unverified' ? 'are read-only.' :
-              conflict.problem === 'conflict' ? 'changed in another tab.' : 'could not be saved.'}
-          </p>
-          <p className="my-2">{conflict.problem === 'unverified'
-            ? 'The latest data could not be verified. Check browser storage access, then reload here before saving.'
-            : 'Your change wasn’t saved. Reload the latest data here, then retry. Open prompt drafts will stay in the editor.'}</p>
-          <button className="rounded-lg bg-accent text-black font-medium px-3 py-2" onClick={conflict.reload}>
-            Reload latest
-          </button>
-        </div>
-      )}
       <Sidebar
         categories={categories}
         selectedCategoryId={selectedCategoryId}
@@ -800,6 +813,51 @@ const App: React.FC = () => {
       <main className={`flex-1 md:${
         sidebarCollapsed ? 'ml-16' : 'ml-64'
       } p-4 md:p-8 max-w-[1920px] pb-24 transition-all duration-300`}>
+
+        {storageIssues.length > 0 && (
+          <section aria-label="Vault recovery" className={showOverlay ?
+            'fixed top-3 left-1/2 -translate-x-1/2 z-[100] w-[94%] max-w-lg max-h-[70vh] overflow-auto' : ''}>
+            {storageIssues.map(({ label, problem, reload, retry, files }) => {
+              if (!problem) return null;
+              const degraded = problem === 'pending' || problem === 'primary';
+              const message = {
+                pending: 'Only the browser backup has the latest changes. Retry to save them to IndexedDB.',
+                primary: 'Saved in IndexedDB. The browser backup is missing or out of date.',
+                unverified: 'Read-only. We can’t verify the latest copy. Export any available data, check browser storage and retry.',
+                conflict: 'Another tab changed this collection. Your change wasn’t saved. Reload and try again.',
+                error: 'Changes weren’t saved. Export before reloading, then try again. Open prompt drafts stay in the editor.',
+              }[problem];
+              return (
+                <div key={label} role="alert"
+                  className="rounded-xl bg-zinc-900 border border-amber-400 p-4 shadow-xl text-sm mb-4">
+                  <p><strong className="text-amber-300">{label}</strong> · {message}</p>
+                  <div className="mt-3 flex flex-wrap gap-3">
+                    <button className="rounded-lg bg-accent text-black font-medium px-3 py-2"
+                      onClick={degraded ? retry : reload}>
+                      {degraded ? 'Retry save' : problem === 'unverified' ? 'Retry loading' : 'Reload latest'}
+                    </button>
+                    {files.map(file => (
+                      <button key={file.label} className="px-2 text-zinc-100 underline"
+                        onClick={() => downloadCollection(label, file)}>
+                        {file.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {collections.some(c => !c.problem && c.files.length) && (
+              <details className="bg-zinc-900 rounded-xl p-3 mb-4 text-sm">
+                <summary className="cursor-pointer">Export other saved collections</summary>
+                {collections.filter(c => !c.problem && c.files.length).map(({ label, files }) => (
+                  <button key={label} className="p-2 underline" onClick={() => downloadCollection(label, files[0])}>
+                    {label} JSON
+                  </button>
+                ))}
+              </details>
+            )}
+          </section>
+        )}
 
         <header className="mb-6 md:mb-8">
           <div className="flex items-center justify-between mb-4 md:mb-6 gap-4">
