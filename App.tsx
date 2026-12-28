@@ -810,8 +810,8 @@ const App: React.FC = () => {
       />
 
       {/* Main content — desktop accounts for sidebar width; mobile fills full width */}
-      <main className={`flex-1 md:${
-        sidebarCollapsed ? 'ml-16' : 'ml-64'
+      <main className={`flex-1 ${
+        sidebarCollapsed ? 'md:ml-16' : 'md:ml-64'
       } p-4 md:p-8 max-w-[1920px] pb-24 transition-all duration-300`}>
 
         {storageIssues.length > 0 && (
