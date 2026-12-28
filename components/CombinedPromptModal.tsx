@@ -13,7 +13,7 @@ interface CombinedPromptModalProps {
   category?: Category;
   categories: Category[];
   onClose: () => void;
-  onSave: (promptData: Omit<Prompt, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => void;
+  onSave: (promptData: Omit<Prompt, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => Promise<boolean>;
   onTemplateRequest?: (prompt: Prompt) => void;
   onCopy: (content: string) => void;
   mode?: 'view' | 'edit';
@@ -80,12 +80,12 @@ export function CombinedPromptModal({
     }
   };
 
-  const handleSave = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!title.trim() || !content.trim()) {
       return;
     }
-    onSave({
+    const saved = await onSave({
       id: prompt?.id,
       title,
       content,
@@ -94,6 +94,7 @@ export function CombinedPromptModal({
       isFavorite,
       isTemplate
     });
+    if (!saved) return;
     setIsEditing(false);
     onClose();
   };

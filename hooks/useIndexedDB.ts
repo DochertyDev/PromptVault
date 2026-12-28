@@ -31,80 +31,169 @@ async function readDatabase<T>(key: string): Promise<T | undefined> {
   }
 }
 
-async function writeDatabase<T>(key: string, value: T): Promise<void> {
+// Compare the exact stored snapshots, not the in-memory defaults (sample prompts
+// have per-tab timestamps). A failed primary write also changes the backup token.
+type Snapshot = {
+  primary: string | undefined;
+  available: boolean;
+  backup: string | null | undefined;
+};
+type Problem = 'conflict' | 'error' | null;
+
+function readBackup(key: string) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return undefined;
+  }
+}
+
+async function snapshot(key: string): Promise<Snapshot> {
+  try {
+    const primary = JSON.stringify(await readDatabase(key));
+    return { primary, available: true, backup: readBackup(key) };
+  } catch {
+    return { primary: undefined, available: false, backup: readBackup(key) };
+  }
+}
+
+function restore<T>(source: Snapshot, initial: T): T {
+  const { primary, backup } = source;
+  if (backup) {
+    try {
+      const parsed = JSON.parse(backup);
+      // A pending backup belongs only to the primary it was based on.
+      if (parsed?.pending === true) {
+        if (primary === undefined || parsed.base === primary) return parsed.value;
+      } else if (primary === undefined) return parsed;
+    } catch {
+      console.warn('Unable to parse vault backup');
+    }
+  }
+  return primary === undefined ? initial : JSON.parse(primary);
+}
+
+// Web Locks cover both stores, including the gap after a transaction aborts.
+// Without them we can still compare and put inside IndexedDB, but cannot
+// safely perform a separate localStorage write.
+async function withLock<T>(key: string, run: (locked: boolean) => Promise<T>): Promise<T> {
+  const locks = window.navigator?.locks;
+  return locks ? locks.request('PromptVault:' + key, () => run(true)) : run(false);
+}
+
+async function compareAndPut<T>(key: string, expected: Snapshot, value: T) {
   const db = await openDatabase();
   try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(STORE_NAME, 'readwrite');
-      const request = transaction.objectStore(STORE_NAME).put(value, key);
-      transaction.oncomplete = () => resolve();
-      transaction.onabort = () => reject(transaction.error || request.error);
-      transaction.onerror = () => reject(transaction.error || request.error);
+    return await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const request = store.get(key);
+      let matched = false;
+      request.onsuccess = () => {
+        try {
+          if (!expected.available || JSON.stringify(request.result) !== expected.primary ||
+              readBackup(key) !== expected.backup) return;
+          store.put(value, key);
+          matched = true;
+        } catch {
+          tx.abort();
+        }
+      };
+      tx.oncomplete = () => resolve(matched);
+      tx.onabort = () => reject(tx.error);
     });
   } finally {
     db.close();
   }
 }
 
-function readBackup<T>(key: string, initialValue: T): T {
-  try {
-    const item = window.localStorage.getItem(key);
-    return item === null ? initialValue : JSON.parse(item);
-  } catch (error) {
-    console.warn(`Error reading localStorage key "${key}":`, error);
-    return initialValue;
-  }
+function commit<T>(key: string, expected: Snapshot, value: T) {
+  return withLock(key, async locked => {
+    const primary = JSON.stringify(value);
+    try {
+      if (!await compareAndPut(key, expected, value)) return null;
+    } catch (error) {
+      if (!locked || expected.backup === undefined) throw error;
+      const latest = await snapshot(key);
+      if (latest.available !== expected.available || latest.primary !== expected.primary ||
+          latest.backup !== expected.backup) return null;
+      const previous = !latest.available && latest.backup && JSON.parse(latest.backup);
+      const base = latest.available ? latest.primary :
+        previous?.pending ? previous.base : latest.backup ?? undefined;
+      const backup = JSON.stringify({ pending: true, base, value });
+      window.localStorage.setItem(key, backup);
+      return { ...latest, backup };
+    }
+    let backup = expected.backup;
+    if (locked) {
+      try {
+        window.localStorage.setItem(key, primary);
+        backup = primary;
+      } catch (error) {
+        console.warn('Unable to update vault backup', error);
+      }
+    }
+    return { primary, available: true, backup };
+  });
 }
 
-function useIndexedDB<T>(key: string, initialValue: T): [T, (value: T | ((val: T) => T)) => void, boolean] {
-  const [state, setState] = useState({ key, value: initialValue, loaded: false });
+function useIndexedDB<T>(key: string, initialValue: T) {
+  type State = { key: string; value: T; source?: Snapshot; problem: Problem };
+  const [state, setState] = useState<State>({ key, value: initialValue, problem: null });
   const current = useRef(state);
-  const writes = useRef<Promise<void>>(Promise.resolve());
+  const writes = useRef(Promise.resolve());
+  const generation = useRef(0);
+
+  function publish(next: State) {
+    current.current = next;
+    setState(next);
+  }
+
+  async function reload() {
+    const id = ++generation.current;
+    try {
+      const source = await withLock(key, () => snapshot(key)).catch(() => snapshot(key));
+      if (generation.current === id) publish({ key, value: restore(source, initialValue), source, problem: null });
+    } catch {
+      if (generation.current === id) publish({ ...current.current, problem: 'error' });
+    }
+  }
 
   useEffect(() => {
-    let cancelled = false;
-    current.current = { key, value: initialValue, loaded: false };
-    setState(current.current);
-
-    const load = async () => {
-      let value: T;
-      try {
-        const stored = await readDatabase<T>(key);
-        value = stored !== undefined ? stored : readBackup(key, initialValue);
-      } catch (error) {
-        console.warn('Failed to read IndexedDB:', error);
-        value = readBackup(key, initialValue);
-      }
-      if (cancelled) return;
-      current.current = { key, value, loaded: true };
-      setState(current.current);
-    };
-    void load();
-    return () => { cancelled = true; };
+    publish({ key, value: initialValue, problem: null });
+    void reload();
+    return () => { generation.current++; };
   }, [key]);
 
-  const setValue = (value: T | ((val: T) => T)) => {
-    // The app hides editing controls during hydration; also guard direct callers.
-    if (!current.current.loaded || current.current.key !== key) return;
-    try {
-      const valueToStore = value instanceof Function ? value(current.current.value) : value;
-      current.current = { key, value: valueToStore, loaded: true };
-      setState(current.current);
-      try {
-        window.localStorage.setItem(key, JSON.stringify(valueToStore));
-      } catch (error) {
-        console.warn(`Error writing localStorage key "${key}":`, error);
+  function setValue(update: T | ((val: T) => T)): Promise<boolean> {
+    if (state.key !== key || !state.source || state.problem) return Promise.resolve(false);
+    const id = generation.current;
+    const stale = current.current !== state;
+    const write = writes.current.then(async () => {
+      const before = current.current;
+      if (id !== generation.current || before.key !== key || !before.source || before.problem) return false;
+      // A replacement computed by an older render cannot use a newer baseline.
+      if (stale || (!(update instanceof Function) && before !== state)) {
+        publish({ ...before, problem: 'conflict' });
+        return false;
       }
-      // Serialize writes so an older connection cannot commit after a newer update.
-      writes.current = writes.current
-        .then(() => writeDatabase(key, valueToStore))
-        .catch(error => { console.warn(`Error writing IndexedDB key "${key}":`, error); });
-    } catch (error) {
-      console.warn(`Error setting storage key "${key}":`, error);
-    }
-  };
+      try {
+        const value = update instanceof Function ? update(before.value) : update;
+        const source = await commit(key, before.source, value);
+        if (id !== generation.current) return false;
+        publish(source ? { key, value, source, problem: null } : { ...before, problem: 'conflict' });
+        return !!source;
+      } catch (error) {
+        console.warn('Unable to save vault', error);
+        if (id === generation.current) publish({ ...before, problem: 'error' });
+        return false;
+      }
+    });
+    writes.current = write.then(() => {});
+    return write;
+  }
 
-  return [state.value, setValue, state.key === key && state.loaded];
+  return [state.value, setValue, state.key === key && !!state.source, state.problem, reload] as const;
 }
 
 export default useIndexedDB;
