@@ -1,8 +1,16 @@
 import React, { useState } from 'react';
 import { Category } from '../types';
-import { LayoutGrid, Plus, FolderOpen, Trash2, Edit2, Tag, HelpCircle, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { LayoutGrid, Plus, Download, Upload, Workflow, Trash2, Edit2, Tag, HelpCircle, ChevronLeft, ChevronRight, X } from 'lucide-react';
+
+import { Brand, CategoryDot } from './PromptPane';
 
 interface SidebarProps {
+  disabled: boolean;
+  onNew: () => void;
+  workflows: boolean;
+  onWorkflows: () => void;
+  onImport: () => void;
+  onExport: () => void;
   categories: Category[];
   selectedCategoryId: string | null;
   onSelectCategory: (id: string | null) => void;
@@ -19,7 +27,7 @@ interface SidebarProps {
 }
 
 const Sidebar: React.FC<SidebarProps> = ({
-  categories,
+  disabled, categories, onNew, workflows, onWorkflows, onImport, onExport,
   selectedCategoryId,
   onSelectCategory,
   onAddCategory,
@@ -78,11 +86,15 @@ const Sidebar: React.FC<SidebarProps> = ({
     onMobileClose();
   };
 
+  React.useEffect(() => {
+    if (isMobileOpen) document.querySelector<HTMLButtonElement>('.vault-nav [title="Close menu"]')?.focus();
+  }, [isMobileOpen]);
+
   const sortedTags = Object.keys(tagCounts).sort();
 
   // Build aside class string without inline comments (Tailwind purge-safe)
   const desktopWidth = isCollapsed ? 'md:w-16' : 'md:w-64';
-  const mobileTranslate = isMobileOpen ? 'translate-x-0' : '-translate-x-full';
+  const mobileTranslate = isMobileOpen ? 'translate-x-0' : '-translate-x-full invisible md:visible';
 
   return (
     <>
@@ -95,8 +107,8 @@ const Sidebar: React.FC<SidebarProps> = ({
         />
       )}
 
-      <aside
-        className={`h-screen bg-black-100 border-r border-black-300 flex flex-col fixed left-0 top-0 overflow-hidden z-40 transition-all duration-300 w-72 md:translate-x-0 ${mobileTranslate} ${desktopWidth}`}
+      <aside inert={disabled}
+        className={`vault-nav h-dvh bg-black-100 border-r border-black-300 flex flex-col fixed left-0 top-0 overflow-hidden z-40 transition-all duration-300 w-72 md:translate-x-0 ${mobileTranslate} ${desktopWidth}`}
       >
         {/* Header */}
         <div className="flex items-center border-b border-black-300 flex-shrink-0 h-[73px] px-4">
@@ -115,11 +127,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           {!isCollapsed && (
             <>
               <div className="flex-1">
-                <h1 className="text-xl font-bold text-accent flex items-center gap-2">
-                  <LayoutGrid className="w-6 h-6 flex-shrink-0" />
-                  PromptVault
-                </h1>
-                <p className="text-xs text-zinc-500 mt-1">Organize your AI genius</p>
+                <Brand />
               </div>
               {/* Desktop: collapse toggle */}
               <button
@@ -144,10 +152,13 @@ const Sidebar: React.FC<SidebarProps> = ({
         {/* Scrollable body */}
         <div className={`flex-1 overflow-y-auto ${isCollapsed ? 'md:p-2 p-4' : 'p-4'} space-y-6`}>
 
+          <button title="New prompt" className="tool primary w-full" onClick={() => { onMobileClose(); onNew(); }}>
+            <Plus />{!isCollapsed && 'New prompt'}
+          </button>
           {/* Library */}
           <div>
             {!isCollapsed && (
-              <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2 px-2">Library</p>
+              <p className="text-xs font-semibold text-zinc-500 tracking-normal mb-2 px-2">Library</p>
             )}
             <div className="space-y-1">
               <button
@@ -156,7 +167,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 className={`w-full flex items-center rounded-lg text-sm transition-all duration-200 ${
                   isCollapsed ? 'md:justify-center md:p-2 gap-3 px-3 py-2' : 'gap-3 px-3 py-2'
                 } ${
-                  selectedCategoryId === null
+                  !workflows && selectedCategoryId === null
                     ? 'bg-accent-light text-accent font-medium'
                     : 'text-zinc-400 hover:bg-black-200 hover:text-zinc-200'
                 }`}
@@ -171,7 +182,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                 className={`w-full flex items-center rounded-lg text-sm transition-all duration-200 ${
                   isCollapsed ? 'md:justify-center md:p-2 gap-3 px-3 py-2' : 'gap-3 px-3 py-2'
                 } ${
-                  selectedCategoryId === 'uncategorized'
+                  !workflows && selectedCategoryId === 'uncategorized'
                     ? 'bg-accent-light text-accent font-medium'
                     : 'text-zinc-400 hover:bg-black-200 hover:text-zinc-200'
                 }`}
@@ -186,7 +197,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           {!isCollapsed && (
             <div>
               <div className="flex items-center justify-between mb-2 px-2">
-                <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Categories</p>
+                <p className="text-xs font-semibold text-zinc-500 tracking-normal">Categories</p>
                 <button
                   onClick={() => setIsAdding(true)}
                   className="text-zinc-500 hover:text-accent transition-colors"
@@ -201,10 +212,17 @@ const Sidebar: React.FC<SidebarProps> = ({
                   <input
                     autoFocus
                     type="text"
+                    aria-label="New category name"
+                    onKeyDown={e => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setIsAdding(false);
+                      }
+                    }}
                     value={newCategoryName}
                     onChange={(e) => setNewCategoryName(e.target.value)}
                     placeholder="Name..."
-                    className="flex-1 bg-black-200 text-white text-sm px-3 py-2 rounded border border-accent/50 focus:outline-none focus:border-accent"
+                    className="flex-1 min-w-0 bg-black-200 text-white text-sm px-3 py-2 rounded border border-accent/50 focus:outline-none focus:border-accent"
                   />
                   <button
                     type="submit"
@@ -216,17 +234,24 @@ const Sidebar: React.FC<SidebarProps> = ({
               )}
 
               <div className="space-y-1">
-                {categories.map((category) => (
+                {categories.map((category, index) => (
                   <div key={category.id} className="relative group">
                     {editingId === category.id ? (
                       <form onSubmit={(e) => handleEditSubmit(e, category.id)} className="px-2 flex gap-2 w-full">
                         <input
                           autoFocus
                           type="text"
+                          aria-label="Category name"
+                          onKeyDown={e => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setEditingId(null);
+                            }
+                          }}
                           value={editName}
                           onChange={(e) => setEditName(e.target.value)}
                           placeholder="Enter category name"
-                          className="flex-1 bg-black-200 text-white text-sm px-3 py-2 rounded border border-accent/50 focus:outline-none"
+                          className="flex-1 min-w-0 bg-black-200 text-white text-sm px-3 py-2 rounded border border-accent/50 focus:outline-none"
                         />
                         <button
                           type="submit"
@@ -236,28 +261,27 @@ const Sidebar: React.FC<SidebarProps> = ({
                         </button>
                       </form>
                     ) : (
-                      <button
-                        onClick={() => { onSelectCategory(category.id); onMobileClose(); }}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-all duration-200 group ${
-                          selectedCategoryId === category.id
+                      <div
+                        className={`w-full flex items-center justify-between pl-3 pr-1 rounded-lg text-sm transition-all duration-200 group ${
+                          !workflows && selectedCategoryId === category.id
                             ? 'bg-accent-light text-accent font-medium'
                             : 'text-zinc-400 hover:bg-black-200 hover:text-zinc-200'
                         }`}
                       >
-                        <div className="flex items-center gap-3 overflow-hidden">
-                          <FolderOpen className="w-4 h-4 flex-shrink-0" />
+                        <button onClick={() => handleSelectCategory(category.id)} className="flex flex-1 items-center gap-3 min-w-0 py-2.5">
+                          <CategoryDot index={index} />
                           <span className="truncate">{category.name}</span>
-                        </div>
+                        </button>
                         {/* Mobile: always visible. Desktop: hover-reveal */}
-                        <div className="flex items-center opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
-                          <div onClick={(e) => startEdit(e, category)} className="p-1 hover:text-blue-400">
+                        <div className="flex items-center opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity">
+                          <button aria-label={'Rename ' + category.name} onClick={(e) => startEdit(e, category)} className="p-2 hover:text-blue-400">
                             <Edit2 className="w-3 h-3" />
-                          </div>
-                          <div onClick={(e) => handleDelete(e, category.id)} className="p-1 hover:text-red-400">
+                          </button>
+                          <button aria-label={'Delete ' + category.name} onClick={(e) => handleDelete(e, category.id)} className="p-2 hover:text-red-400">
                             <Trash2 className="w-3 h-3" />
-                          </div>
+                          </button>
                         </div>
-                      </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -274,7 +298,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           {/* Tags */}
           {!isCollapsed && sortedTags.length > 0 && (
             <div>
-              <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wider mb-2 px-2">Tags</p>
+              <p className="text-xs font-semibold text-zinc-500 tracking-normal mb-2 px-2">Tags</p>
               <div className="space-y-1">
                 {sortedTags.map((tag) => (
                   <button
@@ -300,12 +324,14 @@ const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Footer */}
-        {!isCollapsed && (
-          <div className="border-t border-black-300 flex-shrink-0 px-4 py-3">
-            <span className="text-xs text-zinc-600">v1.1.0 • Local Storage</span>
-          </div>
-        )}
+        <div className="nav-actions">
+          <button className="tool" title="Workflows" aria-pressed={workflows}
+            onClick={() => { onMobileClose(); onWorkflows(); }}><Workflow />{!isCollapsed && 'Workflows'}</button>
+          <button className="tool" title="Import prompts from CSV"
+            onClick={() => { onMobileClose(); onImport(); }}><Upload />{!isCollapsed && 'Import prompts'}</button>
+          <button className="tool" title="Export prompts as CSV"
+            onClick={() => { onMobileClose(); onExport(); }}><Download />{!isCollapsed && 'Export prompts'}</button>
+        </div>
       </aside>
     </>
   );

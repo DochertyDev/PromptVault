@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { X, Copy, Check, Edit, Save } from 'lucide-react';
+import { X, ChevronLeft, Copy, Check, Edit, Save } from 'lucide-react';
 import { Prompt, Category } from '../types';
 import { CustomSelect } from './CustomSelect';
 import { TagBadge } from './TagBadge';
@@ -68,6 +68,11 @@ export function CombinedPromptModal({
     }
   }, [isOpen, prompt, mode]);
 
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (isOpen && !isEditing && mode === 'view') closeButton.current?.focus();
+  }, [isOpen, isEditing, mode]);
+
   if (!isOpen) return null;
 
   const handleCopy = () => {
@@ -119,17 +124,26 @@ export function CombinedPromptModal({
   const containsMarkdown = prompt ? hasMarkdownSyntax(prompt.content) : false;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div role="dialog" aria-label={isEditing ? 'Prompt editor' : 'Prompt preview'}
+      onKeyDown={event => {
+        if (event.key !== 'Escape' || saving || event.nativeEvent.isComposing) return;
+        event.stopPropagation();
+        const changed = title !== (prompt?.title ?? '') || content !== (prompt?.content ?? '') ||
+          tags !== (prompt?.tags.join(', ') ?? '') || categoryId !== (prompt?.categoryId ?? '') ||
+          isTemplate !== !!prompt?.isTemplate || isFavorite !== !!prompt?.isFavorite;
+        if (!isEditing || !changed || window.confirm('Discard unsaved changes?')) onClose();
+      }}
+      className="prompt-editor fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
       <div inert={saving} aria-busy={saving} className="bg-black-100 border border-black-300 w-full max-w-4xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-black-300 flex-shrink-0">
-          <div className="flex-1 pr-4">
+          <div className="flex-1 min-w-0 pr-4">
             {isEditing ? (
               <div className="space-y-2">
                 <label className="text-sm font-medium text-zinc-300">Title</label>
                 <input
                   type="text"
-                  value={title}
+                  autoFocus aria-label="Title" value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g., Coding Expert Persona"
                   className="w-full bg-black-200 border border-black-300 rounded-lg px-4 py-2.5 text-white focus:ring-2 focus:ring-accent focus:border-transparent outline-none transition-all"
@@ -164,9 +178,9 @@ export function CombinedPromptModal({
               onClose();
             }}
             className="text-zinc-400 hover:text-white transition-colors flex-shrink-0"
-            title="Close"
+            ref={closeButton} title="Close" aria-label="Back to prompt library"
           >
-            <X className="w-6 h-6" />
+            <ChevronLeft className="sm:hidden w-7 h-7" /><X className="hidden sm:block w-6 h-6" />
           </button>
         </div>
 
@@ -201,7 +215,7 @@ export function CombinedPromptModal({
                 <label className="text-sm font-medium text-zinc-300">Tags (comma separated)</label>
                 <input
                   type="text"
-                  value={tags}
+                  aria-label="Tags (comma separated)" value={tags}
                   onChange={(e) => setTags(e.target.value)}
                   placeholder="coding, python, debug"
                   className="w-full bg-black-200 border border-black-300 rounded-lg px-4 py-2.5 text-white focus:ring-2 focus:ring-accent focus:border-transparent outline-none transition-all"
@@ -286,7 +300,7 @@ export function CombinedPromptModal({
           {isEditing ? (
             <>
               <button
-                onClick={() => setIsEditing(false)}
+                onClick={() => mode === 'edit' ? onClose() : setIsEditing(false)}
                 className="px-4 py-2 rounded-lg text-zinc-300 hover:text-white hover:bg-black-200 transition-colors font-medium"
               >
                 Cancel
