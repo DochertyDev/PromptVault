@@ -6,9 +6,9 @@ interface SidebarProps {
   categories: Category[];
   selectedCategoryId: string | null;
   onSelectCategory: (id: string | null) => void;
-  onAddCategory: (name: string) => void;
+  onAddCategory: (name: string) => Promise<boolean>;
   onDeleteCategory: (id: string) => void;
-  onEditCategory: (id: string, name: string) => void;
+  onEditCategory: (id: string, name: string) => Promise<boolean>;
   tagCounts: Record<string, number>;
   selectedTag: string | null;
   onSelectTag: (tag: string | null) => void;
@@ -38,19 +38,19 @@ const Sidebar: React.FC<SidebarProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newCategoryName.trim()) {
-      onAddCategory(newCategoryName.trim());
+      if (!await onAddCategory(newCategoryName.trim())) return;
       setNewCategoryName('');
       setIsAdding(false);
     }
   };
 
-  const handleEditSubmit = (e: React.FormEvent, id: string) => {
+  const handleEditSubmit = async (e: React.FormEvent, id: string) => {
     e.preventDefault();
     if (editName.trim()) {
-      onEditCategory(id, editName.trim());
+      if (!await onEditCategory(id, editName.trim())) return;
       setEditingId(null);
     }
   };

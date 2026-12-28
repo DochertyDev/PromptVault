@@ -7,7 +7,7 @@ interface BulkTagsModalProps {
   selectedPromptTags: { [tagName: string]: number }; // tag name => count of prompts with tag
   totalSelected: number;
   onClose: () => void;
-  onApply: (addTags: string[], removeTags: string[]) => void;
+  onApply: (addTags: string[], removeTags: string[]) => Promise<boolean>;
 }
 
 export function BulkTagsModal({
@@ -43,11 +43,11 @@ export function BulkTagsModal({
     });
   };
 
-  const handleApply = () => {
+  const handleApply = async () => {
     const addTags = handleAddTags();
     const removeTags = Array.from(tagsToRemove);
 
-    onApply(addTags, removeTags);
+    if (!await onApply(addTags, removeTags)) return;
     setAddTagsInput('');
     setTagsToRemove(new Set());
     onClose();
