@@ -24,7 +24,7 @@ type Snapshot = {
   revision: number | undefined;
   backup: string | null | undefined;
 };
-type Problem = 'conflict' | 'error' | 'unverified' | null;
+type Problem = 'pending' | 'primary' | 'conflict' | 'error' | 'unverified' | null;
 
 function readBackup(key: string) {
   try {
@@ -55,24 +55,48 @@ async function snapshot(key: string): Promise<Snapshot> {
   }
 }
 
-function restore<T>({ primary, revision, backup }: Snapshot, initial: T): T {
-  if (backup !== null && backup !== undefined) {
-    const parsed = JSON.parse(backup);
-    if (parsed?.pending === true) {
-      if (!Array.isArray(parsed.value) || (parsed.base !== undefined && typeof parsed.base !== 'string') ||
-          (parsed.revision !== undefined && !Number.isSafeInteger(parsed.revision))) {
-        throw new Error('Invalid pending collection');
-      }
-      // Unversioned pending backups predate the first versioned commit.
-      if (revision === undefined || ((parsed.revision ?? 0) === revision && parsed.base === primary)) {
-        return parsed.value;
-      }
-    } else if (primary === undefined) {
-      if (!Array.isArray(parsed)) throw new Error('Invalid collection backup');
-      return parsed as T;
-    }
+type Recovery<T> = { value: T; problem: Problem; alternative?: T };
+
+function restore<T extends unknown[]>({ primary, revision, backup }: Snapshot, initial: T): Recovery<T> {
+  const stored = primary === undefined ? undefined : JSON.parse(primary);
+  const valid = revision !== undefined && Number.isSafeInteger(revision) && revision >= 0 &&
+    revision < Number.MAX_SAFE_INTEGER && (primary === undefined ? revision === 0 : Array.isArray(stored));
+  // Never substitute starter content for inaccessible or damaged user data.
+  const readonly: Recovery<T> = { value: Array.isArray(stored) ? stored : [], problem: 'unverified' } as Recovery<T>;
+  if (backup === undefined) return readonly;
+  if (backup === null) {
+    if (!valid) return readonly;
+    return stored === undefined ? { value: initial, problem: null } : { value: stored, problem: 'primary' };
   }
-  return primary === undefined ? initial : JSON.parse(primary);
+
+  let parsed;
+  try {
+    parsed = JSON.parse(backup);
+  } catch {
+    return readonly;
+  }
+  if (Array.isArray(parsed)) {
+    if (primary === undefined) return { value: parsed as T, problem: valid ? 'pending' : 'unverified' };
+    if (!valid) return readonly;
+    if (JSON.stringify(parsed) === primary) return { value: stored, problem: null };
+    // Legacy plain arrays have no ordering until the first versioned commit.
+    if (revision === 0) return { ...readonly, alternative: parsed as T };
+    return { value: stored, problem: 'primary' };
+  }
+  if (parsed?.pending !== true || !Array.isArray(parsed.value) ||
+      (parsed.base !== undefined && typeof parsed.base !== 'string') ||
+      (parsed.revision !== undefined && (!Number.isSafeInteger(parsed.revision) || parsed.revision < 0))) {
+    return readonly;
+  }
+  const baseRevision = parsed.revision ?? 0;
+  if (valid && baseRevision === revision && parsed.base === primary) {
+    return { value: parsed.value, problem: 'pending' };
+  }
+  // A later durable commit supersedes even a pending edit with identical base contents.
+  if (valid && revision > baseRevision) return { value: stored, problem: 'primary' };
+  // Missing base, divergent history or unavailable primary. Preserve both copies.
+  return primary === undefined ? { value: parsed.value, problem: 'unverified' } :
+    { ...readonly, alternative: parsed.value };
 }
 
 // Acquire collection locks in one order so overlapping imports cannot deadlock.
@@ -90,7 +114,7 @@ type Write = {
   key: string;
   expected: Snapshot;
   value: unknown;
-  finish: (source: Snapshot | null, problem: Problem) => void;
+  finish: (source: Snapshot | null, problem: Problem, offerExport?: boolean) => void;
 };
 
 function matches(expected: Snapshot, actual: Snapshot) {
@@ -112,8 +136,13 @@ async function compareAndPut(writes: Write[]) {
       // dependency before issuing any puts, while this transaction is still active.
       reads[reads.length - 1].revision.onsuccess = () => {
         for (const { write, data, revision } of reads) {
+          const backup = readBackup(write.key);
+          if (backup === undefined) {
+            tx.abort();
+            return;
+          }
           if (!matches(write.expected, {
-            primary: JSON.stringify(data.result), revision: revision.result ?? 0, backup: readBackup(write.key),
+            primary: JSON.stringify(data.result), revision: revision.result ?? 0, backup,
           })) {
             conflict = write;
             return;
@@ -147,7 +176,9 @@ async function commit(writes: Write[], locked: boolean) {
     // localStorage cannot atomically replace multiple collections.
     if (!locked || writes.length !== 1) throw error;
     const { key, expected, value, finish } = writes[0];
-    if (!matches(expected, await snapshot(key))) {
+    const actual = await snapshot(key);
+    if (actual.revision === undefined || actual.backup === undefined) throw error;
+    if (!matches(expected, actual)) {
       finish(null, 'conflict');
       return false;
     }
@@ -155,7 +186,7 @@ async function commit(writes: Write[], locked: boolean) {
       pending: true, base: expected.primary, revision: expected.revision, token: crypto.randomUUID(), value,
     });
     window.localStorage.setItem(key, backup);
-    finish({ ...expected, backup }, null);
+    finish({ ...expected, backup }, 'pending');
     return true;
   }
 
@@ -170,7 +201,7 @@ async function commit(writes: Write[], locked: boolean) {
         console.warn('Unable to update vault backup', error);
       }
     }
-    finish({ primary, revision: expected.revision! + 1, backup }, null);
+    finish({ primary, revision: expected.revision! + 1, backup }, backup === primary ? null : 'primary');
   }
   return true;
 }
@@ -189,7 +220,7 @@ export function commitTogether(...changes: Change[]): Promise<boolean> {
       return await withLocks(writes.map(write => write.key), locked => commit(writes, locked));
     } catch (error) {
       console.warn('Unable to save vault', error);
-      writes[0].finish(null, 'error');
+      writes[0].finish(null, 'error', writes.length === 1);
       return false;
     }
   });
@@ -197,8 +228,8 @@ export function commitTogether(...changes: Change[]): Promise<boolean> {
   return saved;
 }
 
-function useIndexedDB<T>(key: string, initialValue: T) {
-  type State = { key: string; value: T; source?: Snapshot; problem: Problem };
+function useIndexedDB<T extends unknown[]>(key: string, initialValue: T) {
+  type State = Recovery<T> & { key: string; source?: Snapshot };
   const [state, setState] = useState<State>({ key, value: initialValue, problem: null });
   const current = useRef(state);
   const writes = useRef(Promise.resolve());
@@ -213,15 +244,7 @@ function useIndexedDB<T>(key: string, initialValue: T) {
     const id = ++generation.current;
     const source = await withLocks([key], () => snapshot(key)).catch(() => snapshot(key));
     if (generation.current !== id) return;
-    // Reading only one store cannot rule out a newer commit in the other.
-    const verified = source.revision !== undefined && Number.isSafeInteger(source.revision) &&
-      source.revision >= 0 && source.revision < Number.MAX_SAFE_INTEGER && source.backup !== undefined;
-    try {
-      const value = restore(source, initialValue);
-      publish({ key, value, source, problem: verified ? null : 'unverified' });
-    } catch {
-      publish({ ...current.current, source, problem: 'unverified' });
-    }
+    publish({ key, source, ...restore(source, initialValue) });
   }
 
   useEffect(() => {
@@ -235,7 +258,8 @@ function useIndexedDB<T>(key: string, initialValue: T) {
     const stale = current.current !== state;
     function prepare(): Write | undefined {
       const before = current.current;
-      if (id !== generation.current || before.key !== key || !before.source || before.problem) return;
+      if (id !== generation.current || before.key !== key || !before.source ||
+          (before.problem && before.problem !== 'pending' && before.problem !== 'primary')) return;
       if (stale || (!(update instanceof Function) && before !== state)) {
         publish({ ...before, problem: 'conflict' });
         return;
@@ -244,8 +268,9 @@ function useIndexedDB<T>(key: string, initialValue: T) {
         const value = update instanceof Function ? update(before.value) : update;
         return {
           key, expected: before.source, value,
-          finish(source, problem) {
-            if (id === generation.current) publish(source ? { key, value, source, problem } : { ...before, problem });
+          finish(source, problem, offerExport) {
+            if (id === generation.current) publish(source ? { key, value, source, problem } :
+              { ...before, problem, alternative: offerExport ? value : undefined });
           },
         };
       } catch {
@@ -256,7 +281,8 @@ function useIndexedDB<T>(key: string, initialValue: T) {
   }
 
   const setValue = (update: T | ((val: T) => T)) => commitTogether(stage(update));
-  return [state.value, setValue, state.key === key && !!state.source, state.problem, reload, stage] as const;
+  return [state.value, setValue, state.key === key && !!state.source, state.problem, reload, stage,
+    { problem: state.problem, reload, retry: () => setValue(state.value), alternative: state.alternative }] as const;
 }
 
 export default useIndexedDB;

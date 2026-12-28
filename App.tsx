@@ -99,18 +99,32 @@ const reindexWorkflowSteps = (steps: WorkflowStep[]): WorkflowStep[] => {
   );
 };
 
-const App: React.FC = () => {
-  const [categories, setCategories, categoriesLoaded, categoriesProblem, reloadCategories, stageCategories] = useIndexedDB<Category[]>('pv_categories', INITIAL_CATEGORIES);
-  const [prompts, setPrompts, promptsLoaded, promptsProblem, reloadPrompts, stagePrompts] = useIndexedDB<Prompt[]>('pv_prompts', INITIAL_PROMPTS);
-  const [workflows, setWorkflows, workflowsLoaded, workflowsProblem, reloadWorkflows, stageWorkflows] = useIndexedDB<Workflow[]>('pv_workflows', []);
-  const [workflowSteps, setWorkflowSteps, workflowStepsLoaded, workflowStepsProblem, reloadWorkflowSteps, stageWorkflowSteps] = useIndexedDB<WorkflowStep[]>('pv_workflow_steps', []);
+// Prompt CSV omits unused categories and workflow CSV skips unresolved steps.
+// Preserve those collections intact when offering a recovery download.
+function downloadCollection(name: string, rows: unknown[]) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(rows)], { type: 'application/json' }));
+  link.download = `promptvault-${name}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
 
-  const conflict = [
-    { problem: promptsProblem, reload: reloadPrompts, label: 'Prompts' },
-    { problem: categoriesProblem, reload: reloadCategories, label: 'Categories' },
-    { problem: workflowsProblem, reload: reloadWorkflows, label: 'Workflows' },
-    { problem: workflowStepsProblem, reload: reloadWorkflowSteps, label: 'Workflow steps' },
-  ].find(collection => collection.problem);
+const App: React.FC = () => {
+  const [categories, setCategories, categoriesLoaded, , , stageCategories, categoriesRecovery] = useIndexedDB<Category[]>('pv_categories', INITIAL_CATEGORIES);
+  const [prompts, setPrompts, promptsLoaded, , , stagePrompts, promptsRecovery] = useIndexedDB<Prompt[]>('pv_prompts', INITIAL_PROMPTS);
+  const [workflows, setWorkflows, workflowsLoaded, , , stageWorkflows, workflowsRecovery] = useIndexedDB<Workflow[]>('pv_workflows', []);
+  const [workflowSteps, setWorkflowSteps, workflowStepsLoaded, , , stageWorkflowSteps, workflowStepsRecovery] = useIndexedDB<WorkflowStep[]>('pv_workflow_steps', []);
+
+  const storageIssues = [
+    { ...promptsRecovery, label: 'Prompts',
+      exportCopy: () => generateCSVWithTimestamp(promptsRecovery.alternative ?? prompts, categories) },
+    { ...categoriesRecovery, label: 'Categories',
+      exportCopy: () => downloadCollection('categories', categoriesRecovery.alternative ?? categories) },
+    { ...workflowsRecovery, label: 'Workflows',
+      exportCopy: () => exportAllWorkflowsAsCsv(workflowsRecovery.alternative ?? workflows, workflowSteps, prompts, categories) },
+    { ...workflowStepsRecovery, label: 'Workflow steps',
+      exportCopy: () => downloadCollection('workflow-steps', workflowStepsRecovery.alternative ?? workflowSteps) },
+  ].filter(collection => collection.problem);
 
   const [mainView, setMainView] = useState<MainView>('prompts');
 
@@ -766,20 +780,6 @@ const App: React.FC = () => {
 
   return (
     <div className="flex min-h-screen w-full bg-black text-zinc-100">
-      {conflict && (
-        <div role="alert" className="fixed top-3 left-1/2 -translate-x-1/2 z-[100] w-[94%] max-w-lg rounded-xl bg-zinc-900 border border-amber-400 p-4 shadow-xl text-sm">
-          <p className="font-semibold text-amber-300">
-            {conflict.label} {conflict.problem === 'unverified' ? 'are read-only.' :
-              conflict.problem === 'conflict' ? 'changed in another tab.' : 'could not be saved.'}
-          </p>
-          <p className="my-2">{conflict.problem === 'unverified'
-            ? 'The latest data could not be verified. Check browser storage access, then reload here before saving.'
-            : 'Your change wasn’t saved. Reload the latest data here, then retry. Open prompt drafts will stay in the editor.'}</p>
-          <button className="rounded-lg bg-accent text-black font-medium px-3 py-2" onClick={conflict.reload}>
-            Reload latest
-          </button>
-        </div>
-      )}
       <Sidebar
         categories={categories}
         selectedCategoryId={selectedCategoryId}
@@ -800,6 +800,38 @@ const App: React.FC = () => {
       <main className={`flex-1 md:${
         sidebarCollapsed ? 'ml-16' : 'ml-64'
       } p-4 md:p-8 max-w-[1920px] pb-24 transition-all duration-300`}>
+
+        {storageIssues.map(({ label, problem, reload, retry, alternative, exportCopy }) => {
+          if (!problem) return null;
+          const degraded = problem === 'pending' || problem === 'primary';
+          const message = {
+            pending: 'Only the browser backup has the latest changes. Retry to save them to IndexedDB.',
+            primary: 'Saved in IndexedDB. The browser backup is missing or out of date.',
+            unverified: 'Read-only. We can’t verify the latest copy. Export any available data, check browser storage and retry.',
+            conflict: 'Another tab changed this collection. Your change wasn’t saved. Reload and try again.',
+            error: 'Changes weren’t saved. Export before reloading, then try again. Open prompt drafts stay in the editor.',
+          }[problem];
+          const overlay = problem === 'conflict' || problem === 'error';
+          return (
+            <div key={label} role="alert"
+              className={`rounded-xl bg-zinc-900 border border-amber-400 p-4 shadow-xl text-sm mb-4 ${
+                overlay ? 'fixed top-3 left-1/2 -translate-x-1/2 z-[100] w-[94%] max-w-lg' : ''
+              }`}>
+              <p><strong className="text-amber-300">{label}</strong> · {message}</p>
+              <div className="mt-3 flex flex-wrap gap-3">
+                <button className="rounded-lg bg-accent text-black font-medium px-3 py-2"
+                  onClick={degraded ? retry : reload}>
+                  {degraded ? 'Retry save' : problem === 'unverified' ? 'Retry loading' : 'Reload latest'}
+                </button>
+                {(alternative || problem === 'unverified') && (
+                  <button className="px-2 text-zinc-100 underline" onClick={exportCopy}>
+                    {alternative ? problem === 'error' ? 'Export unsaved changes' : 'Export backup' : 'Export visible copy'}
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
 
         <header className="mb-6 md:mb-8">
           <div className="flex items-center justify-between mb-4 md:mb-6 gap-4">

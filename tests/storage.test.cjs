@@ -347,3 +347,136 @@ test('a failed dependent put rolls back the entire import without publishing par
   assert.equal(await databaseValue('prompts'), undefined);
   assert.equal(backup.size, 0);
 });
+
+test('only pending copy with a missing base record stays visible and protected', async () => {
+  const backup = setup();
+  const raw = JSON.stringify({pending: true, base: '[]', value: ['OnlyCopy']});
+  backup.set('vault', raw);
+  const probe = await mount('vault', ['sample']);
+  await until(() => probe.latest()[2]);
+  assert.deepEqual(probe.latest()[0], ['OnlyCopy']);
+  assert.equal(await save(probe.latest, ['overwrite']), false);
+  assert.equal(backup.get('vault'), raw);
+  await databaseValue('vault', [], true);
+  await act(() => probe.latest()[4]());
+  assert.equal(probe.latest()[3], 'pending');
+  await act(() => probe.latest()[6].retry());
+  assert.deepEqual(await databaseValue('vault'), ['OnlyCopy']);
+});
+
+test('malformed backup leaves the valid primary visible for export and blocks writes', async () => {
+  const backup = setup();
+  await databaseValue('vault', ['real'], true);
+  backup.set('vault', '{');
+  const a = await client();
+  assert.deepEqual(a()[0], ['real']);
+  assert.equal(await save(a, []), false);
+  assert.equal(backup.get('vault'), '{');
+  backup.delete('vault');
+  await act(() => a()[4]());
+  assert.equal(await save(a, ['recovered']), true);
+});
+
+test('legacy backup migration and ordinary saves remain editable', async () => {
+  const backup = setup();
+  backup.set('vault', '["legacy"]');
+  const a = await client();
+  assert.deepEqual(a()[0], ['legacy']);
+  assert.equal(await save(a, rows => [...rows, 'new']), true);
+  assert.equal((await client())()[3], null);
+  assert.deepEqual(await databaseValue('vault'), ['legacy', 'new']);
+});
+
+const full = () => { throw new DOMException('full', 'QuotaExceededError'); };
+
+test('failed primary put survives reload and explicit retry repairs both copies', async t => {
+  const backup = setup();
+  const a = await client();
+  await save(a, ['first']);
+  const put = t.mock.method(require('fake-indexeddb').IDBObjectStore.prototype, 'put', full);
+  assert.equal(await save(a, ['first', 'second']), true);
+  put.mock.restore();
+  const b = await client();
+  assert.deepEqual(b()[0], ['first', 'second']);
+  assert.equal(b()[3], 'pending');
+  await act(() => b()[6].retry());
+  assert.deepEqual(await databaseValue('vault'), b()[0]);
+  assert.deepEqual(JSON.parse(backup.get('vault')), b()[0]);
+  assert.equal((await client())()[3], null);
+});
+
+test('failed backup write reloads newer primary and can be retried', async t => {
+  const backup = setup();
+  const a = await client();
+  await save(a, ['first']);
+  const set = t.mock.method(window.localStorage, 'setItem', full);
+  assert.equal(await save(a, ['second']), true);
+  set.mock.restore();
+  const b = await client();
+  assert.deepEqual(b()[0], ['second']);
+  assert.equal(b()[3], 'primary');
+  await act(() => b()[6].retry());
+  assert.deepEqual(JSON.parse(backup.get('vault')), ['second']);
+  assert.equal((await client())()[3], null);
+});
+
+test('both writes fail honestly with attempted data available for export', async t => {
+  setup();
+  const a = await client();
+  await save(a, ['first']);
+  t.mock.method(window.localStorage, 'setItem', full);
+  t.mock.method(require('fake-indexeddb').IDBObjectStore.prototype, 'put', full);
+  assert.equal(await save(a, ['draft']), false);
+  assert.equal(a()[3], 'error');
+  assert.deepEqual(a()[6].alternative, ['draft']);
+  assert.deepEqual((await client())()[0], ['first']);
+  t.mock.restoreAll();
+  await act(() => a()[4]());
+  assert.equal(await save(a, ['draft']), true);
+  assert.deepEqual((await client())()[0], ['draft']);
+});
+
+test('divergent unversioned copies remain available without guessing which is newer', async () => {
+  const backup = setup();
+  await databaseValue('vault', ['primary'], true);
+  backup.set('vault', '["other"]');
+  const a = await client();
+  assert.deepEqual(a()[0], ['primary']);
+  assert.deepEqual(a()[6].alternative, ['other']);
+  assert.equal(await save(a, ['unsafe']), false);
+  assert.equal(backup.get('vault'), '["other"]');
+});
+
+test('primary-only legacy data can be repaired but a stale retry cannot replace a newer edit', async () => {
+  const backup = setup();
+  await databaseValue('vault', ['primary'], true);
+  const a = await client(), b = await client();
+  assert.equal(a()[3], 'primary');
+  assert.equal(await save(b, ['newer']), true);
+  await act(() => a()[6].retry());
+  assert.equal(a()[3], 'conflict');
+  assert.deepEqual(JSON.parse(backup.get('vault')), ['newer']);
+  assert.deepEqual(await databaseValue('vault'), ['newer']);
+});
+
+test('lost read access during a save keeps the draft and never writes blindly', async t => {
+  const backup = setup();
+  const a = await client();
+  await save(a, ['first']);
+  t.mock.method(window.localStorage, 'getItem', full);
+  assert.equal(await save(a, ['draft']), false);
+  assert.equal(a()[3], 'error');
+  assert.deepEqual(a()[6].alternative, ['draft']);
+  assert.deepEqual(await databaseValue('vault'), ['first']);
+  assert.deepEqual(JSON.parse(backup.get('vault')), ['first']);
+});
+
+test('no readable copy never passes off samples as a recovered vault', async t => {
+  setup();
+  t.mock.method(indexedDB, 'open', full);
+  const probe = await mount('vault', ['sample']);
+  await until(() => probe.latest()[2]);
+  assert.deepEqual(probe.latest()[0], []);
+  assert.equal(probe.latest()[3], 'unverified');
+  assert.equal(await save(probe.latest, ['unsafe']), false);
+});
