@@ -28,6 +28,7 @@ const buildCsvRows = (
   categories: Category[]
 ): string => {
   const promptMap = new Map(prompts.map((p) => [p.id, p]));
+  const fileIds = new Map<string, string>();
   const categoryMap = new Map(categories.map((c) => [c.id, c.name]));
 
   const headers = [
@@ -44,6 +45,7 @@ const buildCsvRows = (
     'prompt_category',
     'prompt_is_template',
     'prompt_is_favorite',
+    'prompt_id',
   ];
 
   const rows: string[] = [headers.join(',')];
@@ -70,6 +72,7 @@ const buildCsvRows = (
           '',
           '',
           '',
+          '',
         ].join(',')
       );
       continue;
@@ -79,6 +82,7 @@ const buildCsvRows = (
       const prompt = promptMap.get(step.promptId);
       if (!prompt) continue;
 
+      if (!fileIds.has(prompt.id)) fileIds.set(prompt.id, `p${fileIds.size + 1}`);
       const categoryName = prompt.categoryId
         ? categoryMap.get(prompt.categoryId) || ''
         : '';
@@ -98,6 +102,7 @@ const buildCsvRows = (
           escapeCsvField(categoryName),
           escapeCsvField(prompt.isTemplate ? 'true' : 'false'),
           escapeCsvField(prompt.isFavorite ? 'true' : 'false'),
+          fileIds.get(prompt.id),
         ].join(',')
       );
     }

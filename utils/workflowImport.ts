@@ -59,6 +59,7 @@ export function importWorkflowsFromCSV(
     const idxStepOrder = col('step_order');
     const idxStepTitleOverride = col('step_title_override');
     const idxStepNotes = col('step_notes');
+    const idxPromptId = col('prompt_id');
     const idxPromptTitle = col('prompt_title');
     const idxPromptContent = col('prompt_content');
     const idxPromptTags = col('prompt_tags');
@@ -79,7 +80,7 @@ export function importWorkflowsFromCSV(
 
     // Build lookup maps
     const categoryMap = new Map(newCategories.map((c) => [c.name.toLowerCase(), c.id]));
-    const promptLookup = new Map(newPrompts.map((p) => [p.title.toLowerCase(), p.id]));
+
 
     // Group rows by workflow_name preserving order
     const workflowRowMap = new Map<string, { desc: string; rows: typeof rows }>();
@@ -97,6 +98,131 @@ export function importWorkflowsFromCSV(
       }
 
       workflowRowMap.get(workflowName)!.rows.push(row);
+    }
+
+    // Resolve complete definitions before partial references, independent of step order.
+    const byTitle = new Map<string, Prompt[]>();
+    const indexPrompt = (prompt: Prompt) => {
+      const key = prompt.title.toLowerCase();
+      if (!byTitle.has(key)) byTitle.set(key, []);
+      byTitle.get(key)!.push(prompt);
+    };
+    existingPrompts.forEach(indexPrompt);
+
+    // CSV IDs only identify prompts within this file. Never install or look up a
+    // destination ID from the CSV, and keep distinct source IDs separate.
+    const bySource = new Map<string, Prompt[]>();
+    const claimed = new Set<string>();
+    const resolved = new Map<string[], string>();
+    const references = [...workflowRowMap.values()].flatMap(group => group.rows.map(row => {
+      const fileId = row[idxPromptId]?.trim();
+      const promptTitle = row[idxPromptTitle]?.trim();
+      const promptContent = row[idxPromptContent] ?? '';
+      const template = row[idxPromptIsTemplate]?.trim().toLowerCase();
+      const isTemplate = template === 'true' ? true : template === 'false' ? false : undefined;
+      const hasBody = !!promptContent.trim();
+      // A legacy row may depend on a later ID-bearing row with the same fields.
+      const priority = !hasBody ? 3 : isTemplate === undefined ? 2 : fileId ? 0 : 1;
+      return { row, fileId, promptTitle, promptContent, isTemplate, hasBody, priority };
+    }));
+
+    for (const ref of references.sort((a, b) => a.priority - b.priority)) {
+      const { row, fileId, promptTitle, promptContent, isTemplate, hasBody } = ref;
+      const location = `Workflow "${row[idxWorkflowName]}" step ${row[idxStepOrder] || '?'}`;
+      if (!promptTitle) {
+        if (hasBody || row[idxStepOrder]) warnings.push(`${location}: Missing prompt title. Step skipped.`);
+        continue;
+      }
+
+      const matches = (p: Prompt) => p.title.toLowerCase() === promptTitle.toLowerCase()
+        && (!hasBody || p.content === promptContent)
+        && (isTemplate === undefined || p.isTemplate === isTemplate);
+      const source = fileId ? `id:${fileId}` : JSON.stringify([promptTitle.toLowerCase(), promptContent, isTemplate]);
+      const definitions = bySource.get(source) ?? [];
+      const known = definitions.filter(matches);
+      if (known.length === 1) {
+        resolved.set(row, known[0].id);
+        continue;
+      }
+
+      const candidates = (byTitle.get(promptTitle.toLowerCase()) ?? [])
+        .filter(p => matches(p) && (!fileId || !claimed.has(p.id)));
+      if (known.length > 1 || (!hasBody && fileId)) {
+        warnings.push(`${location}: Missing or ambiguous definition for "${promptTitle}". Step skipped.`);
+        continue;
+      }
+      if (fileId && definitions.length) {
+        warnings.push(`${location}: Conflicting prompt_id for "${promptTitle}". Keeping definitions separate.`);
+      }
+
+      let prompt = candidates.length === 1 ? candidates[0] : undefined;
+      if (candidates.length > 1) {
+        if (!hasBody || isTemplate === undefined) {
+          warnings.push(`${location}: Ambiguous prompt "${promptTitle}". Step skipped.`);
+          continue;
+        }
+        warnings.push(`${location}: Ambiguous destination for "${promptTitle}". Created a separate prompt.`);
+      }
+      if (!hasBody) {
+        if (!prompt) {
+          warnings.push(`${location}: No matching prompt or content for "${promptTitle}". Step skipped.`);
+          continue;
+        }
+        warnings.push(`${location}: Linked "${promptTitle}" by title without content. Verify this step.`);
+      }
+
+      if (!prompt) {
+        const now = Date.now();
+        // Resolve category
+        let categoryId = '';
+        const categoryName = idxPromptCategory >= 0 ? row[idxPromptCategory]?.trim() : '';
+        if (categoryName && categoryName !== 'Uncategorized') {
+          const existingCategoryId = categoryMap.get(categoryName.toLowerCase());
+          if (existingCategoryId) {
+            categoryId = existingCategoryId;
+          } else {
+            const newCategoryId = uuidv4();
+            newCategories.push({ id: newCategoryId, name: categoryName });
+            categoryMap.set(categoryName.toLowerCase(), newCategoryId);
+            categoryId = newCategoryId;
+            warnings.push(`Created new category: "${categoryName}"`);
+          }
+        }
+
+        // Parse tags
+        const tagsStr = idxPromptTags >= 0 ? row[idxPromptTags]?.trim() : '';
+        const tags = tagsStr
+          ? tagsStr.split(';').map((t) => t.trim()).filter((t) => t.length > 0)
+          : [];
+
+        const isFavorite = idxPromptIsFavorite >= 0
+          ? row[idxPromptIsFavorite]?.trim().toLowerCase() === 'true'
+          : false;
+
+        const newPrompt: Prompt = {
+          id: uuidv4(),
+          title: promptTitle,
+          content: promptContent,
+          categoryId,
+          tags,
+          isFavorite,
+          isTemplate: isTemplate ?? false,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        newPrompts.push(newPrompt);
+        indexPrompt(newPrompt);
+        prompt = newPrompt;
+        promptsCreated++;
+      }
+
+      if (hasBody) {
+        definitions.push(prompt);
+        bySource.set(source, definitions);
+        if (fileId) claimed.add(prompt.id);
+      }
+      resolved.set(row, prompt.id);
     }
 
     const existingWorkflowNames = new Set(existingWorkflows.map((w) => w.name.toLowerCase()));
@@ -130,70 +256,8 @@ export function importWorkflowsFromCSV(
       let stepOrder = 1;
 
       for (const row of sortedStepRows) {
-        const promptTitle = row[idxPromptTitle]?.trim();
-        const promptContent = idxPromptContent >= 0 ? row[idxPromptContent] : '';
-
-        if (!promptTitle) {
-          warnings.push(`Workflow "${workflowName}": Skipped a step with no prompt title.`);
-          continue;
-        }
-
-        // Find existing prompt by title (case-insensitive) or create a new one
-        let promptId = promptLookup.get(promptTitle.toLowerCase());
-
-        if (!promptId) {
-          if (!promptContent?.trim()) {
-            warnings.push(`Workflow "${workflowName}" step ${stepOrder}: Prompt "${promptTitle}" not found and has no content to create from. Step skipped.`);
-            continue;
-          }
-
-          // Resolve category
-          let categoryId = '';
-          const categoryName = idxPromptCategory >= 0 ? row[idxPromptCategory]?.trim() : '';
-          if (categoryName && categoryName !== 'Uncategorized') {
-            const existingCategoryId = categoryMap.get(categoryName.toLowerCase());
-            if (existingCategoryId) {
-              categoryId = existingCategoryId;
-            } else {
-              const newCategoryId = uuidv4();
-              newCategories.push({ id: newCategoryId, name: categoryName });
-              categoryMap.set(categoryName.toLowerCase(), newCategoryId);
-              categoryId = newCategoryId;
-              warnings.push(`Created new category: "${categoryName}"`);
-            }
-          }
-
-          // Parse tags
-          const tagsStr = idxPromptTags >= 0 ? row[idxPromptTags]?.trim() : '';
-          const tags = tagsStr
-            ? tagsStr.split(';').map((t) => t.trim()).filter((t) => t.length > 0)
-            : [];
-
-          const isTemplate = idxPromptIsTemplate >= 0
-            ? row[idxPromptIsTemplate]?.trim().toLowerCase() === 'true'
-            : false;
-
-          const isFavorite = idxPromptIsFavorite >= 0
-            ? row[idxPromptIsFavorite]?.trim().toLowerCase() === 'true'
-            : false;
-
-          const newPrompt: Prompt = {
-            id: uuidv4(),
-            title: promptTitle,
-            content: promptContent,
-            categoryId,
-            tags,
-            isFavorite,
-            isTemplate,
-            createdAt: now,
-            updatedAt: now,
-          };
-
-          newPrompts.push(newPrompt);
-          promptLookup.set(promptTitle.toLowerCase(), newPrompt.id);
-          promptId = newPrompt.id;
-          promptsCreated++;
-        }
+        const promptId = resolved.get(row);
+        if (!promptId) continue;
 
         const newStep: WorkflowStep = {
           id: uuidv4(),
