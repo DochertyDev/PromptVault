@@ -5,20 +5,20 @@ module.exports = {
     extend: {
       colors: {
         black: {
-          DEFAULT: '#000000',
-          100: '#0c0c0c',
-          200: '#18181b',
-          300: '#27272a',
-          400: '#3f3f46',
+          DEFAULT: '#191a1e',
+          100: '#131417',
+          200: '#222328',
+          300: '#323339',
+          400: '#46474f',
         },
         accent: {
-          DEFAULT: 'hsl(81, 67%, 44%)',
-          hover: 'hsl(81, 67%, 38%)',
-          light: 'hsla(81, 67%, 44%, 0.15)',
+          DEFAULT: '#bcb4ff',
+          hover: '#cfc9ff',
+          light: '#333045',
         }
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', 'sans-serif'],
+        sans: ['DM Sans', 'system-ui', 'sans-serif'],
       },
     },
   },

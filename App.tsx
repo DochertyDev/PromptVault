@@ -29,19 +29,16 @@ import {
   LayoutGrid,
   List as ListIcon,
   Star,
-  Filter,
+  Braces, FileText,
   XCircle,
-  Download,
-  Upload,
-  GitBranch,
   Menu,
 } from 'lucide-react';
-import { CustomSelect } from './components/CustomSelect';
+import { Brand, PromptPane } from './components/PromptPane';
 import { v4 as uuidv4 } from 'uuid';
 import { generateCSVWithTimestamp, generateCSVWithTimestampForSelected } from './utils/csvExport';
 import { importPromptsFromCSV, handleCSVFileUpload, ImportResult } from './utils/csvImport';
 import { searchByQuery } from './utils/searchPrompts';
-import { GroupedSearchResultsComponent } from './components/GroupedSearchResults';
+
 import { exportWorkflowAsCsv, exportAllWorkflowsAsCsv } from './utils/workflowExport';
 import { importWorkflowsFromCSV, WorkflowImportResult } from './utils/workflowImport';
 
@@ -138,7 +135,39 @@ const App: React.FC = () => {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const editorTrigger = useRef<HTMLElement | null>(null);
+  const closeMenu = () => {
+    if (!mobileSidebarOpen) return;
+    setMobileSidebarOpen(false);
+    requestAnimationFrame(() => menuButton.current?.focus());
+  };
+  const lastRow = useRef<HTMLButtonElement | null>(null);
+  const closeReader = () => {
+    setReading(false);
+    requestAnimationFrame(() => (lastRow.current?.isConnected ? lastRow.current : search.current)?.focus());
+  };
+
+  const openPrompt = (id: string, row: HTMLButtonElement | null) => {
+    lastRow.current = row;
+    setActiveId(id);
+    setReading(true);
+    requestAnimationFrame(() => {
+      const target = window.matchMedia('(max-width: 959px)').matches ? '.pane-back' : '.prompt-pane';
+      document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+    });
+  };
+
+  const newPrompt = () => {
+    setPromptModalPrompt(null);
+    setPromptModalMode('edit');
+    editorTrigger.current = document.activeElement as HTMLElement | null;
+    setPromptModalOpen(true);
+  };
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [sortOption, setSortOption] = useState<SortOption>('newest');
 
@@ -162,16 +191,43 @@ const App: React.FC = () => {
   const [runningWorkflow, setRunningWorkflow] = useState<Workflow | null>(null);
   const [pendingSelectedPromptIds, setPendingSelectedPromptIds] = useState<string[]>([]);
 
+  const modalOpen = promptModalOpen || showImportResult || showWorkflowImportResult ||
+    showTemplateVariableModal || showBulkTagsModal || showBulkMoveModal || showWorkflowEditor ||
+    showAddPromptToWorkflowModal || !!runningWorkflow;
+
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 767px)');
+    const closeDrawer = () => setMobileSidebarOpen(false);
+    narrow.addEventListener('change', closeDrawer);
+    return () => narrow.removeEventListener('change', closeDrawer);
+  }, []);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && selectedPromptIds.size > 0) {
+      if (modalOpen) return;
+      if (e.key === 'Escape' && mobileSidebarOpen) {
+        closeMenu();
+        return;
+      }
+      if (mainView === 'prompts' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setMobileSidebarOpen(false);
+        setReading(false);
+        requestAnimationFrame(() => search.current?.select());
+      }
+      if (e.key !== 'Escape') return;
+      if (selectedPromptIds.size > 0) {
         setSelectedPromptIds(new Set());
+      } else if (reading && window.matchMedia('(max-width: 959px)').matches) {
+        closeReader();
+      } else if (e.target === search.current) {
+        setSearchQuery('');
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedPromptIds.size]);
+  }, [selectedPromptIds.size, mobileSidebarOpen, mainView, reading, modalOpen]);
 
   const promptMap = useMemo(() => {
     return new Map(prompts.map((prompt) => [prompt.id, prompt]));
@@ -215,9 +271,9 @@ const App: React.FC = () => {
 
         const matchesTag = selectedTag ? prompt.tags.includes(selectedTag) : true;
         const matchesSearch =
-          prompt.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          prompt.content.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          prompt.tags.some((tag) => tag.toLowerCase().includes(searchQuery.toLowerCase()));
+          prompt.title.toLowerCase().includes(searchQuery.trim().toLowerCase()) ||
+          prompt.content.toLowerCase().includes(searchQuery.trim().toLowerCase()) ||
+          prompt.tags.some((tag) => tag.toLowerCase().includes(searchQuery.trim().toLowerCase()));
         const matchesFavorite = showFavoritesOnly ? prompt.isFavorite : true;
 
         return matchesCategory && matchesTag && matchesSearch && matchesFavorite;
@@ -259,6 +315,14 @@ const App: React.FC = () => {
       })
       .filter((item): item is WorkflowStepWithPrompt => item !== null);
   }, [selectedWorkflowId, workflowSteps, promptMap]);
+
+  const active = filteredPrompts.find(p => p.id === activeId) ?? filteredPrompts[0];
+  const showReader = reading && active?.id === activeId && viewMode === 'list';
+
+  // A filtered-out or deleted prompt ends mobile reading, even if results later return.
+  useEffect(() => {
+    if (reading && active?.id !== activeId) setReading(false);
+  }, [reading, active?.id, activeId]);
 
   const getHeaderTitle = () => {
     if (mainView === 'workflows') {
@@ -359,7 +423,15 @@ const App: React.FC = () => {
         updatedAt: Date.now(),
       };
 
-      return saveCategorizedPrompts([newPrompt, ...prompts], newPrompt.categoryId);
+      const saved = await saveCategorizedPrompts([newPrompt, ...prompts], newPrompt.categoryId);
+      if (saved) {
+        setActiveId(newPrompt.id);
+        setReading(false);
+        setMainView('prompts');
+        handleCategorySelect(null);
+        setShowFavoritesOnly(false);
+      }
+      return saved;
     }
   };
 
@@ -375,6 +447,7 @@ const App: React.FC = () => {
   const handleEditPrompt = (prompt: Prompt) => {
     setPromptModalPrompt(prompt);
     setPromptModalMode('edit');
+    editorTrigger.current = document.activeElement as HTMLElement | null;
     setPromptModalOpen(true);
   };
 
@@ -407,7 +480,6 @@ const App: React.FC = () => {
       }
       return next;
     });
-    setSearchQuery('');
   };
 
   const clearSelection = () => {
@@ -423,8 +495,8 @@ const App: React.FC = () => {
   const handleExpandPrompt = (prompt: Prompt) => {
     setPromptModalPrompt(prompt);
     setPromptModalMode('view');
+    editorTrigger.current = document.activeElement as HTMLElement | null;
     setPromptModalOpen(true);
-    setSearchQuery('');
   };
 
   const handleBulkDelete = async () => {
@@ -794,29 +866,40 @@ const App: React.FC = () => {
   return (
     <div className="flex min-h-screen w-full bg-black text-zinc-100">
       <Sidebar
+        disabled={modalOpen}
         categories={categories}
         selectedCategoryId={selectedCategoryId}
-        onSelectCategory={handleCategorySelect}
+        onSelectCategory={id => {
+          setReading(false);
+          setMainView('prompts');
+          handleCategorySelect(id);
+          if (id === null) setShowFavoritesOnly(false);
+        }}
+        onNew={newPrompt}
+        workflows={mainView === 'workflows'}
+        onWorkflows={() => { setMainView('workflows'); setReading(false); }}
+        onImport={() => fileInputRef.current?.click()}
+        onExport={handleExportCSV}
         onAddCategory={handleAddCategory}
         onDeleteCategory={handleDeleteCategory}
         onEditCategory={handleEditCategory}
         tagCounts={tagCounts}
         selectedTag={selectedTag}
-        onSelectTag={handleTagClick}
-        isCollapsed={sidebarCollapsed}
+        onSelectTag={tag => { setReading(false); setMainView('prompts'); handleTagClick(tag); }}
+        isCollapsed={sidebarCollapsed && !mobileSidebarOpen}
         onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
         isMobileOpen={mobileSidebarOpen}
-        onMobileClose={() => setMobileSidebarOpen(false)}
+        onMobileClose={closeMenu}
       />
 
       {/* Main content — desktop accounts for sidebar width; mobile fills full width */}
-      <main className={`flex-1 ${
+      <main inert={mobileSidebarOpen} className={`flex-1 min-w-0 ${
         sidebarCollapsed ? 'md:ml-16' : 'md:ml-64'
-      } p-4 md:p-8 max-w-[1920px] pb-24 transition-all duration-300`}>
+      } ${mainView === 'prompts' ? 'library-main' : 'p-4 md:p-8 pb-32'}`}>
 
         {storageIssues.length > 0 && (
           <section aria-label="Vault recovery" className={showOverlay ?
-            'fixed top-3 left-1/2 -translate-x-1/2 z-[100] w-[94%] max-w-lg max-h-[70vh] overflow-auto' : ''}>
+            'fixed top-3 left-1/2 -translate-x-1/2 z-[100] w-[94%] max-w-lg max-h-[70vh] overflow-auto' : 'max-h-[35dvh] overflow-auto p-3'}>
             {storageIssues.map(({ label, problem, reload, retry, files }) => {
               if (!problem) return null;
               const degraded = problem === 'pending' || problem === 'primary';
@@ -859,265 +942,157 @@ const App: React.FC = () => {
           </section>
         )}
 
-        <header className="mb-6 md:mb-8">
-          <div className="flex items-center justify-between mb-4 md:mb-6 gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              {/* Hamburger — mobile only */}
-              <button
-                onClick={() => setMobileSidebarOpen(true)}
-                className="md:hidden p-2 rounded-lg text-zinc-400 hover:text-accent hover:bg-black-200 transition-colors flex-shrink-0"
-                title="Open menu"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
-
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 md:gap-3 mb-2 md:mb-3 flex-wrap">
-                  <div className="flex items-center bg-black-200 border border-black-300 rounded-lg p-1">
-                    <button
-                      onClick={() => setMainView('prompts')}
-                      className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                        mainView === 'prompts' ? 'bg-accent-light text-accent' : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Prompts
-                    </button>
-                    <button
-                      onClick={() => setMainView('workflows')}
-                      className={`px-3 py-2 rounded-md text-sm font-medium transition-colors ${
-                        mainView === 'workflows' ? 'bg-accent-light text-accent' : 'text-zinc-400 hover:text-white'
-                      }`}
-                    >
-                      Workflows
-                    </button>
-                  </div>
-
-                  {mainView === 'prompts' && selectedTag && (
-                    <div className="flex items-center gap-1 px-3 py-1 bg-accent-light text-accent rounded-full text-sm font-medium border border-accent/30">
-                      <Filter className="w-3 h-3" />
-                      <span>{selectedTag}</span>
-                      <button
-                        onClick={() => setSelectedTag(null)}
-                        className="ml-1 hover:text-white"
-                        title="Clear tag filter"
-                      >
-                        <XCircle className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <h1 className="text-2xl md:text-3xl font-bold text-white mb-1 md:mb-2 truncate">{getHeaderTitle()}</h1>
-                <p className="text-zinc-400 text-sm">{getHeaderSubtitle()}</p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap justify-end flex-shrink-0">
-              {mainView === 'prompts' && selectedPromptIds.size > 0 && (
-                <button
-                  onClick={() => handleOpenCreateWorkflow(Array.from(selectedPromptIds))}
-                  className="hidden sm:flex items-center gap-2 bg-black-200 hover:bg-black-300 text-zinc-300 hover:text-accent px-4 py-2.5 rounded-lg font-medium transition-colors border border-black-300"
-                >
-                  <GitBranch className="w-4 h-4" />
-                  <span>Workflow from Selection</span>
-                </button>
-              )}
-
-              {mainView === 'prompts' ? (
-                <button
-                  onClick={() => {
-                    setPromptModalPrompt(null);
-                    setPromptModalMode('edit');
-                    setPromptModalOpen(true);
-                  }}
-                  className="flex items-center gap-2 bg-accent hover:bg-accent-hover text-black px-4 py-2.5 rounded-lg font-medium transition-colors shadow-lg shadow-accent/20"
-                >
-                  <Plus className="w-5 h-5" />
-                  <span>New</span>
-                </button>
-              ) : (
-                <>
-                  {selectedWorkflow && (
-                    <button
-                      onClick={() => handleOpenAddPromptsModal(selectedWorkflow.id)}
-                      className="hidden sm:flex items-center gap-2 bg-black-200 hover:bg-black-300 text-zinc-300 hover:text-accent px-4 py-2.5 rounded-lg font-medium transition-colors border border-black-300"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Add Prompts</span>
-                    </button>
-                  )}
-
-                  <button
-                    onClick={() => handleOpenCreateWorkflow()}
-                    className="flex items-center gap-2 bg-accent hover:bg-accent-hover text-black px-4 py-2.5 rounded-lg font-medium transition-colors shadow-lg shadow-accent/20"
-                  >
-                    <Plus className="w-5 h-5" />
-                    <span className="hidden sm:inline">New Workflow</span>
-                    <span className="sm:hidden">New</span>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {mainView === 'prompts' && (
-            <div className="flex flex-wrap items-center gap-2 md:gap-3">
-              <div className="relative flex-1 min-w-0">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                <input
-                  type="text"
-                  placeholder="Search prompts..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-black-200 border border-black-300 rounded-lg pl-10 pr-4 py-2.5 text-sm text-zinc-200 focus:ring-2 focus:ring-accent outline-none transition-all"
-                />
-              </div>
-
-              <div className="w-36 md:w-40">
-                <CustomSelect
-                  value={sortOption}
-                  onChange={(value) => setSortOption(value as SortOption)}
-                  options={[
-                    { value: 'newest', label: 'Newest' },
-                    { value: 'oldest', label: 'Oldest' },
-                    { value: 'az', label: 'A-Z' },
-                    { value: 'za', label: 'Z-A' },
-                  ]}
-                  title="Sort prompts"
-                />
-              </div>
-
-              <div className="flex items-center bg-black-200 border border-black-300 rounded-lg p-1 flex-shrink-0">
-                <button
-                  onClick={() => setViewMode('grid')}
-                  className={`p-2 rounded transition-colors ${
-                    viewMode === 'grid' ? 'bg-accent-light text-accent' : 'text-zinc-400 hover:text-white'
-                  }`}
-                  title="Grid view"
-                >
-                  <LayoutGrid className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => setViewMode('list')}
-                  className={`p-2 rounded transition-colors ${
-                    viewMode === 'list' ? 'bg-accent-light text-accent' : 'text-zinc-400 hover:text-white'
-                  }`}
-                  title="List view"
-                >
-                  <ListIcon className="w-4 h-4" />
-                </button>
-              </div>
-
-              <button
-                onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}
-                className={`p-2.5 rounded-lg border transition-colors flex-shrink-0 ${
-                  showFavoritesOnly
-                    ? 'bg-yellow-500/10 border-yellow-500/50 text-yellow-400'
-                    : 'bg-black-200 border-black-300 text-zinc-400 hover:text-white'
-                }`}
-                title="Show Favorites"
-              >
-                <Star className="w-5 h-5" fill={showFavoritesOnly ? 'currentColor' : 'none'} />
-              </button>
-
-              <button
-                onClick={handleExportCSV}
-                className="flex items-center gap-2 bg-black-200 hover:bg-black-300 text-zinc-300 hover:text-accent px-3 py-2.5 rounded-lg font-medium transition-colors border border-black-300 flex-shrink-0"
-                title="Export prompts as CSV"
-              >
-                <Download className="w-4 h-4" />
-                <span className="hidden sm:inline text-sm">Export</span>
-              </button>
-
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className="flex items-center gap-2 bg-black-200 hover:bg-black-300 text-zinc-300 hover:text-accent px-3 py-2.5 rounded-lg font-medium transition-colors border border-black-300 flex-shrink-0"
-                title="Import prompts from CSV"
-              >
-                <Upload className="w-4 h-4" />
-                <span className="hidden sm:inline text-sm">Import</span>
-              </button>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".csv"
-                onChange={handleImportCSV}
-                className="hidden"
-              />
-            </div>
-          )}
-        </header>
-
+        <input ref={fileInputRef} type="file" accept=".csv" onChange={handleImportCSV} hidden />
         {mainView === 'prompts' ? (
-          searchQuery.trim() ? (
-            <GroupedSearchResultsComponent
-              results={groupedSearchResults}
-              searchQuery={searchQuery}
-              categories={categories}
-              onSelectCategory={handleSearchCategorySelect}
-              onSelectTag={handleSearchTagSelect}
-              onSelectPrompt={handleExpandPrompt}
-            />
-          ) : filteredPrompts.length > 0 ? (
-            <div className={viewMode === 'grid' ? 'grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4 md:gap-6' : 'space-y-3 md:space-y-4'}>
-              {filteredPrompts.map((prompt) => (
-                <div key={prompt.id} className={viewMode === 'list' ? 'max-w-4xl mx-auto w-full' : ''}>
-                  <PromptCard
-                    prompt={prompt}
-                    category={categories.find((c) => c.id === prompt.categoryId)}
-                    onEdit={handleEditPrompt}
-                    onDelete={handleDeletePrompt}
-                    onCopy={copyToClipboard}
-                    onToggleFavorite={handleToggleFavorite}
-                    onTagClick={handleTagClick}
-                    selectedTag={selectedTag}
-                    viewMode={viewMode}
-                    isSelected={selectedPromptIds.has(prompt.id)}
-                    onSelect={togglePromptSelection}
-                    onTemplateRequest={handleTemplateRequest}
-                    onExpand={handleExpandPrompt}
-                  />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-col items-center justify-center py-20 text-center">
-              <div className="bg-black-200 p-4 rounded-full mb-4">
-                <Search className="w-8 h-8 text-zinc-500" />
+          <div inert={modalOpen || mobileSidebarOpen} className={`workspace ${viewMode} ${showReader ? 'reading' : ''} ${selectedPromptIds.size ? 'selecting' : ''}`}>
+            <section className="prompt-index" aria-label="Prompt library">
+              <div className="flex items-center justify-between md:hidden mb-3">
+                <button className="tool" ref={menuButton} aria-expanded={mobileSidebarOpen} onClick={() => setMobileSidebarOpen(true)} title="Open menu"><Menu /></button>
+                <Brand />
+                <button className="tool primary" title="New prompt" onClick={newPrompt}><Plus /></button>
               </div>
-              <h3 className="text-xl font-medium text-white mb-2">No prompts found</h3>
-              <p className="text-zinc-400 max-w-sm">
-                We couldn't find any prompts matching your criteria. Try adjusting your search filters.
-              </p>
-            </div>
-          )
-        ) : selectedWorkflow ? (
-          <WorkflowDetail
-            workflow={selectedWorkflow}
-            steps={selectedWorkflowSteps}
-            onBack={handleBackToWorkflowList}
-            onEdit={() => handleOpenEditWorkflow(selectedWorkflow)}
-            onDelete={() => handleDeleteWorkflow(selectedWorkflow.id)}
-            onRun={() => handleRunWorkflow(selectedWorkflow)}
-            onExport={() => handleExportWorkflow(selectedWorkflow)}
-            onAddPrompt={() => handleOpenAddPromptsModal(selectedWorkflow.id)}
-            onRemoveStep={handleRemoveWorkflowStep}
-            onMoveStep={handleMoveWorkflowStep}
-          />
+              <label className="search-row">
+                <Search size={18} />
+                <input type="search" ref={search} placeholder="Search prompts" aria-label="Search prompts"
+                  value={searchQuery}
+                  onChange={e => { setActiveId(null); setReading(false); setSearchQuery(e.target.value); }}
+                  onKeyDown={e => {
+                    if (e.nativeEvent.isComposing) return;
+                    const firstMatch = filteredPrompts[0];
+                    if (e.key === 'Enter' && firstMatch) {
+                      if (viewMode === 'grid') handleExpandPrompt(firstMatch);
+                      else openPrompt(firstMatch.id, null);
+                    }
+                    if (e.key === 'ArrowDown' && viewMode === 'list' && active) {
+                      e.preventDefault();
+                      document.querySelector<HTMLButtonElement>('.prompt-row button')?.focus();
+                    }
+                  }} />
+                {!searchQuery && <kbd className="hidden md:inline text-xs">⌘ K</kbd>}
+              </label>
+              <div className="flex items-center gap-1 my-2">
+                <h2 className="flex-1 font-semibold truncate pl-2">{getHeaderTitle()}
+                  <span className="text-zinc-400 font-normal ml-2 text-sm">{filteredPrompts.length}</span>
+                </h2>
+                <select title="Sort prompts" aria-label="Sort prompts" value={sortOption}
+                  onChange={e => setSortOption(e.target.value as SortOption)}
+                  className="text-sm text-zinc-300 bg-black h-10 cursor-pointer">
+                  <option value="newest">Newest</option><option value="oldest">Oldest</option>
+                  <option value="az">A–Z</option><option value="za">Z–A</option>
+                </select>
+                <button className="tool" title="Show Favorites" aria-pressed={showFavoritesOnly}
+                  onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}><Star /></button>
+                <button className="tool" title={viewMode === 'list' ? 'Grid view' : 'List view'}
+                  onClick={() => { setReading(false); setViewMode(viewMode === 'list' ? 'grid' : 'list'); }}>
+                  {viewMode === 'list' ? <LayoutGrid /> : <ListIcon />}
+                </button>
+              </div>
+              {selectedTag && <button title="Clear tag filter" className="tool text-accent max-w-full"
+                onClick={() => setSelectedTag(null)}><XCircle /><span className="truncate">#{selectedTag}</span></button>}
+              <div className="results">
+                {groupedSearchResults.categories.map(c => <button key={c.id} className="suggestion"
+                  onClick={() => handleSearchCategorySelect(c.id)}>Category · {c.name}</button>)}
+                {groupedSearchResults.tags.map(tag => <button key={tag} className="suggestion"
+                  onClick={() => handleSearchTagSelect(tag)}>Tag · {tag}</button>)}
+                {!filteredPrompts.length ? (
+                  <div className="px-3 py-8 text-zinc-400">
+                    <p>No prompts found</p>
+                    <button className="mt-2 text-accent" onClick={() => {
+                      handleCategorySelect(null);
+                      setShowFavoritesOnly(false);
+                    }}>Clear search and filters</button>
+                  </div>
+                ) : viewMode === 'list' ? filteredPrompts.map(prompt => (
+                  <div key={prompt.id} className="prompt-row" aria-current={active?.id === prompt.id}>
+                    <button onClick={e => openPrompt(prompt.id, e.currentTarget)} aria-label={prompt.title}
+                      onKeyDown={e => {
+                        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+                        e.preventDefault();
+                        const row = e.currentTarget.parentElement;
+                        const next = e.key === 'ArrowDown' ? row?.nextElementSibling : row?.previousElementSibling;
+                        if (next?.classList.contains('prompt-row')) next.querySelector('button')?.focus();
+                        else if (e.key === 'ArrowUp') search.current?.focus();
+                      }}>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold truncate">{prompt.title}</span>
+                        <span className="block truncate text-zinc-400 text-[13px] mt-1">{prompt.content}</span>
+                      </span>
+                      {prompt.isFavorite && <Star size={14} className="fill-accent text-accent shrink-0" />}
+                    </button>
+                    <label className="row-select">
+                      {prompt.isTemplate ? <Braces size={18} /> : <FileText size={17} />}
+                      <input type="checkbox" aria-label={`Select ${prompt.title}`} checked={selectedPromptIds.has(prompt.id)}
+                        onChange={() => togglePromptSelection(prompt.id)} />
+                    </label>
+                  </div>
+                )) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
+                    {filteredPrompts.map((prompt) => (
+                      <div key={prompt.id}>
+                        <PromptCard
+                          prompt={prompt}
+                          category={categories.find((c) => c.id === prompt.categoryId)}
+                          onEdit={handleEditPrompt}
+                          onDelete={handleDeletePrompt}
+                          onCopy={copyToClipboard}
+                          onToggleFavorite={handleToggleFavorite}
+                          onTagClick={handleTagClick}
+                          selectedTag={selectedTag}
+                          viewMode={viewMode}
+                          isSelected={selectedPromptIds.has(prompt.id)}
+                          onSelect={togglePromptSelection}
+                          onTemplateRequest={handleTemplateRequest}
+                          onExpand={handleExpandPrompt}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+            {viewMode === 'list' && active && <PromptPane key={active.id} prompt={active} categories={categories}
+              onBack={closeReader} onEdit={handleEditPrompt} onExpand={handleExpandPrompt}
+              onFavorite={handleToggleFavorite} onDelete={handleDeletePrompt}
+              onTag={tag => { handleTagClick(tag); setReading(false); }} />}
+          </div>
         ) : (
-          <WorkflowList
-            workflows={sortedWorkflows}
-            workflowSteps={workflowSteps}
-            onOpen={handleOpenWorkflow}
-            onCreate={() => handleOpenCreateWorkflow()}
-            onEdit={handleOpenEditWorkflow}
-            onDelete={handleDeleteWorkflow}
-            onRun={handleRunWorkflow}
-            onExportWorkflow={handleExportWorkflow}
-            onExportAll={handleExportAllWorkflows}
-            onImport={() => workflowFileInputRef.current?.click()}
-          />
+          <>
+            <header className="flex flex-wrap items-center gap-2 mb-6">
+              <button className="tool md:hidden" ref={menuButton} aria-expanded={mobileSidebarOpen} title="Open menu" onClick={() => setMobileSidebarOpen(true)}><Menu /></button>
+              <div className="min-w-0 flex-1">
+                <h1 className="truncate text-xl font-semibold">{getHeaderTitle()}</h1>
+                <p className="text-sm text-zinc-400">{getHeaderSubtitle()}</p>
+              </div>
+              <button className="tool primary" onClick={() => handleOpenCreateWorkflow()}><Plus /> New</button>
+            </header>
+            {selectedWorkflow ? (
+              <WorkflowDetail
+                workflow={selectedWorkflow}
+                steps={selectedWorkflowSteps}
+                onBack={handleBackToWorkflowList}
+                onEdit={() => handleOpenEditWorkflow(selectedWorkflow)}
+                onDelete={() => handleDeleteWorkflow(selectedWorkflow.id)}
+                onRun={() => handleRunWorkflow(selectedWorkflow)}
+                onExport={() => handleExportWorkflow(selectedWorkflow)}
+                onAddPrompt={() => handleOpenAddPromptsModal(selectedWorkflow.id)}
+                onRemoveStep={handleRemoveWorkflowStep}
+                onMoveStep={handleMoveWorkflowStep}
+              />
+            ) : (
+              <WorkflowList
+                workflows={sortedWorkflows}
+                workflowSteps={workflowSteps}
+                onOpen={handleOpenWorkflow}
+                onCreate={() => handleOpenCreateWorkflow()}
+                onEdit={handleOpenEditWorkflow}
+                onDelete={handleDeleteWorkflow}
+                onRun={handleRunWorkflow}
+                onExportWorkflow={handleExportWorkflow}
+                onExportAll={handleExportAllWorkflows}
+                onImport={() => workflowFileInputRef.current?.click()}
+              />
+            )}
+          </>
         )}
       </main>
 
@@ -1131,11 +1106,18 @@ const App: React.FC = () => {
       />
 
       <CombinedPromptModal
+        category={categories.find(category => category.id === promptModalPrompt?.categoryId)}
         isOpen={promptModalOpen}
         onClose={() => {
           setPromptModalOpen(false);
           setPromptModalPrompt(null);
           setPromptModalMode('view');
+          requestAnimationFrame(() => {
+            const trigger = editorTrigger.current;
+            if (trigger?.isConnected && trigger.getClientRects().length &&
+                getComputedStyle(trigger).visibility === 'visible') trigger.focus();
+            else (menuButton.current?.offsetWidth ? menuButton.current : search.current)?.focus();
+          });
         }}
         onSave={handleSavePrompt}
         prompt={promptModalPrompt}
@@ -1189,6 +1171,8 @@ const App: React.FC = () => {
       />
 
       <BulkActionsBar
+        disabled={modalOpen || mobileSidebarOpen}
+        onWorkflow={() => handleOpenCreateWorkflow(Array.from(selectedPromptIds))}
         selectedCount={selectedPromptIds.size}
         onCopy={handleBulkCopy}
         onDelete={handleBulkDelete}

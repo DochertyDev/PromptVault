@@ -140,21 +140,25 @@ Run `npm test` for CSV import regression tests, `npx tsc --noEmit` for type chec
 and `npm run build` for a production build. Tests use Node's built-in test runner
 and the project's TypeScript compiler; no additional test dependency is required.
 
-PromptVault is designed for intuitive use. Here's a basic guide to get started:
+For an optional phone layout check, run `npm run preview -- --host 127.0.0.1` after building.
+With Python Playwright and Chromium installed, run `python tests/workspace_browser.py`.
+Set `PREVIEW_PORT` if the preview uses another port and `CHROMIUM` for a system browser path.
+The check uses a fresh browser context, blocks third-party requests and exercises the bundled sample prompts.
+
+### Using the library
 
 1.  **Add New Prompts:** Click the "New" button (usually a plus icon) to open the editor. Enter your prompt's title, content (which supports markdown), select a category, and add relevant tags. Enable the **Template** toggle if your prompt contains `{variable}` placeholders.
 2.  **Organize with Categories & Tags:** Use the sidebar to create and manage categories. Assign categories and tags to your prompts to keep them organized. Click on tags in the sidebar or on prompt cards to filter by them.
-3.  **Search and Filter:** Use the search bar in the header to find prompts by keywords. Utilize the filter options (category, favorites, tags) to narrow down your search.
-4.  **Edit and Delete:** Hover over a prompt card (or click for list view) to reveal edit (pencil icon) and delete (trash icon) options.
-5.  **Copy Prompts:** Click the "Copy" button on any prompt card to quickly copy its content to your clipboard. A visual confirmation confirms the copy was successful.
-6.  **Use Template Prompts:** Click the template icon on any template prompt card to open the variable fill-in modal. Enter values for each `{variable}` detected in the prompt and copy the rendered result.
-7.  **Bulk Actions:** Click the checkbox on any prompt card to enter multi-select mode. Use the bulk actions bar at the bottom of the screen to delete, move, tag, export, or bundle selected prompts into a new workflow.
-8.  **Import & Export Prompts:** Use the **Export** button in the toolbar to download all your prompts as a CSV. Use **Import** to load prompts from a previously exported CSV file.
+3.  **Search and filter** with Ctrl/⌘ K. Type part of a title, body or tag. Choose a matching category or tag, use the star to filter favorites, or change the sort order. Press Enter to open the first result.
+4.  **Read and edit** by choosing a row. On phones, use the back arrow to return to the list. Use **Expand** for a larger preview or switch to grid view for cards.
+5.  **Copy prompts** directly from the reading pane. Fill template variables to see the text change before copying, or choose **Copy template** to keep the placeholders.
+6.  **Select multiple prompts** with the checkboxes at the left of each row. On desktop, hover or focus the row to reveal them. Use the bottom bar to copy, delete, move, tag, export or create a workflow.
+7.  **Transfer prompts** using **Import prompts** or **Export prompts** in the sidebar. These actions use CSV files.
 
 ### Working with Workflows
 
-1.  **Switch to Workflows:** Click the **Workflows** tab at the top of the main content area.
-2.  **Create a Workflow:** Click **New Workflow**, give it a name and optional description, and save. You can also select prompts first on the Prompts tab and click **Workflow from Selection** to pre-populate steps automatically.
+1.  **Switch to Workflows:** Choose **Workflows** in the sidebar. On phones, open the menu first.
+2.  **Create a Workflow:** Click **New**, give it a name and optional description, and save. You can also select prompts first in the library and click **Workflow from Selection** to pre-populate steps automatically.
 3.  **Manage Steps:** Inside a workflow, use the **Add Prompts** button to add prompts from your vault as steps. Use the up/down arrow controls to reorder steps, or remove any step with the trash icon. Steps are automatically renumbered after any change.
 4.  **Run a Workflow:** Click the **Run** button on any workflow card or detail view to open the Workflow Runner. Step through each prompt in sequence. Template steps will ask you to fill in variables before proceeding to the next step. Use the **Copy** button on each step to copy the rendered output — a green confirmation appears on successful copy. On the final step, click **Finish** to close the runner.
 5.  **Export & Import Workflows:** Use the **Export** button on a workflow to download it as a CSV, or **Export All** to download every workflow in one file. On the Workflows list page, use the **Import** button to re-import a previously exported workflow CSV. The optional `prompt_id` column links shared steps within one file. Import checks title, exact content and template status before reusing a prompt. Older files still work. Review warnings for title-only links and skipped ambiguous steps.
@@ -164,7 +168,7 @@ PromptVault is designed for intuitive use. Here's a basic guide to get started:
 -   **React:** A JavaScript library for building user interfaces.
 -   **TypeScript:** A strongly typed superset of JavaScript that compiles to plain JavaScript.
 -   **Vite:** A fast frontend build tool that provides a rapid development experience.
--   **Tailwind CSS:** Vite runs Tailwind through PostCSS at build time. The app bundles the Highlight.js GitHub Dark theme and uses installed Inter or the system sans-serif font.
+-   **Tailwind CSS:** Vite runs Tailwind through PostCSS at build time. The app bundles the Highlight.js GitHub Dark theme and bundles DM Sans locally with system fallbacks. The production build includes both licenses under `licenses/`.
 -   **Lucide React:** A collection of beautiful open-source icons.
 -   **uuid:** A library for generating unique identifiers.
 -   **react-markdown:** A React component to render Markdown.
@@ -192,7 +196,7 @@ This is a client-side, static web application with no complex dependencies or ba
 - **Solution**: Clearing site data can erase both IndexedDB and the localStorage backup. Regularly export prompts and workflows as CSV and keep the files outside the browser.
 
 **Issue**: Workflow import fails with an error about missing columns.
-- **Solution**: Ensure you are using the **Import** button on the **Workflows** tab, not the prompt Import button on the Prompts tab. Workflow CSVs and prompt CSVs use different column structures and have separate import flows.
+- **Solution**: Ensure you are using the **Import** button on the **Workflows** tab, not the prompt Import button in the library. Workflow CSVs and prompt CSVs use different column structures and have separate import flows.
 
 **Issue**: Application does not load correctly or shows a blank screen.
 - **Solution**:

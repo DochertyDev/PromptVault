@@ -493,9 +493,9 @@ function loadAppModule(name) {
   if (name === './hooks/useIndexedDB') return exportsObject;
   if (name.startsWith('./components/')) {
     const view = name.split('/').pop();
-    return { default: view, [view]: view };
+    return { default: view, [view]: view, Brand: 'Brand' };
   }
-  if (name.startsWith('./utils/')) return { searchByQuery: () => [] };
+  if (name.startsWith('./utils/')) return { searchByQuery: () => ({ categories: [], tags: [], prompts: [] }) };
   if (name === 'uuid') return { v4: () => 'new-id' };
   return require(name);
 }
@@ -512,7 +512,7 @@ const vault = {
 
 async function mountVault(primary = {}, overrides = {}) {
   const backup = setup();
-  Object.assign(window, { confirm: () => true, addEventListener() {}, removeEventListener() {} });
+  Object.assign(window, { matchMedia: () => ({ addEventListener() {}, removeEventListener() {} }), confirm: () => true, addEventListener() {}, removeEventListener() {} });
   for (const [key, rows] of Object.entries(vault)) {
     await databaseValue(key, primary[key] ?? rows, true);
     backup.set(key, JSON.stringify(overrides[key] ?? rows));
@@ -520,6 +520,8 @@ async function mountVault(primary = {}, overrides = {}) {
   let root;
   await act(() => { root = create(React.createElement(appModule.default)); });
   await until(() => root.root.findAllByType('main').length > 0);
+  // The recovery cases below exercise card actions, available in the optional grid.
+  await act(() => root.root.findByProps({ title: 'Grid view' }).props.onClick());
   const view = name => root.root.findByType(name).props;
   const click = async name => act(() => root.root.findAllByType('button')
     .find(button => button.children.join('') === name).props.onClick());
@@ -559,7 +561,7 @@ test('read-only dependencies prevent partial prompt, bulk, category and workflow
   await act(() => view('PromptCard').onSelect('p'));
   await act(() => view('BulkActionsBar').onDelete());
   assert.deepEqual(await databaseValue('pv_prompts'), vault.pv_prompts);
-  await click('Workflows');
+  await act(() => view('Sidebar').onWorkflows());
   await act(() => view('WorkflowList').onDelete('w'));
   assert.deepEqual(await databaseValue('pv_workflows'), vault.pv_workflows);
   const category = await mountVault({}, { pv_prompts: 'invalid' });

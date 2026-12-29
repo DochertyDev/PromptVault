@@ -46,7 +46,8 @@ export function CustomSelect({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && isOpen) {
+      e.stopPropagation();
       setIsOpen(false);
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -59,6 +60,7 @@ export function CustomSelect({
       <button
         type="button"
         onClick={() => !disabled && setIsOpen(!isOpen)}
+        aria-expanded={isOpen}
         onKeyDown={handleKeyDown}
         disabled={disabled}
         title={title}
