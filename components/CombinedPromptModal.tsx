@@ -116,7 +116,7 @@ export function CombinedPromptModal({
   const containsMarkdown = prompt ? hasMarkdownSyntax(prompt.content) : false;
 
   return (
-    <div role="dialog" aria-modal="true" inert={suspended} aria-label={isEditing ? 'Prompt editor' : 'Prompt preview'}
+    <div role="dialog" aria-modal="true" tabIndex={-1} inert={suspended} aria-label={isEditing ? 'Prompt editor' : 'Prompt preview'}
       onKeyDown={event => {
         wrapDialogTab(event);
         if (event.key !== 'Escape' || saving || event.nativeEvent.isComposing) return;

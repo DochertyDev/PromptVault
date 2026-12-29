@@ -10,8 +10,10 @@ export function wrapDialogTab(event: KeyboardEvent<HTMLElement>) {
     el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
   const first = controls[0];
   const last = controls[controls.length - 1];
-  if (event.target === (event.shiftKey ? first : last)) {
+  // The dialog itself receives focus on a heading or backdrop click.
+  // Its negative tabIndex keeps it out of the normal sequence.
+  if (event.target === event.currentTarget || event.target === (event.shiftKey ? first : last)) {
     event.preventDefault();
-    (event.shiftKey ? last : first).focus();
+    (event.shiftKey ? last : first)?.focus();
   }
 }

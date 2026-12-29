@@ -33,7 +33,7 @@ export function TemplateVariableModal({
   const allFilled = varNames.every((v) => Object.prototype.hasOwnProperty.call(variables, v) && variables[v].trim());
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby="template-heading"
+    <div role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="template-heading"
       onKeyDown={event => {
         wrapDialogTab(event);
         if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
