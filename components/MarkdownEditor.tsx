@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useId, useState, useRef } from 'react';
 import { Eye, Edit2 } from 'lucide-react';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import '../styles/markdown.css';
@@ -17,6 +17,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   placeholder = 'Enter your content here...',
 }) => {
   const [layout, setLayout] = useState<EditorLayout>(() => window.innerWidth < 640 ? 'edit' : 'split');
+  const contentId = useId();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const isSyncingRef = useRef(false);
@@ -67,7 +68,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-2 items-center justify-between">
-        <label className="text-sm font-medium text-zinc-300">Prompt Content</label>
+        <label htmlFor={layout === 'preview' ? undefined : contentId} className="text-sm font-medium text-zinc-300">Prompt Content</label>
         <div className="flex items-center gap-1 p-0.5 bg-black-200 border border-black-300 rounded-lg">
           {layoutButtons.map((btn) => (
             <button
@@ -91,7 +92,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       <div className="relative bg-black-200 border border-black-300 rounded-lg overflow-hidden">
         {layout === 'edit' && (
           <textarea
-            aria-label="Prompt content" ref={textareaRef}
+            id={contentId} aria-label="Prompt content" ref={textareaRef}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             placeholder={placeholder}
@@ -110,7 +111,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             {/* Edit pane */}
             <div className="flex-1 flex flex-col min-w-0 min-h-0">
               <textarea
-                aria-label="Prompt content" ref={textareaRef}
+                id={contentId} aria-label="Prompt content" ref={textareaRef}
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
                 onScroll={handleEditScroll}

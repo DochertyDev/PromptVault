@@ -1,6 +1,7 @@
 import { CopyButton } from './CopyButton';
 import { useEffect, useState } from 'react';
 import { X, AlertCircle } from 'lucide-react';
+import { wrapDialogTab } from '../utils/dialogFocus';
 import { extractVariables, renderTemplate } from '../utils/templateVariables';
 
 interface TemplateVariableModalProps {
@@ -32,14 +33,23 @@ export function TemplateVariableModal({
   const allFilled = varNames.every((v) => Object.prototype.hasOwnProperty.call(variables, v) && variables[v].trim());
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div role="dialog" aria-modal="true" aria-labelledby="template-heading"
+      onKeyDown={event => {
+        wrapDialogTab(event);
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
       <div className="bg-black-100 border border-black-300 w-full max-w-2xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-black-300">
-          <h2 className="text-xl font-bold text-white">Fill Template Variables</h2>
+          <h2 id="template-heading" className="text-xl font-bold text-white">Fill Template Variables</h2>
           <button
             onClick={onClose}
             className="text-zinc-400 hover:text-white transition-colors"
+            autoFocus={!varNames.length}
             title="Close"
           >
             <X className="w-6 h-6" />
@@ -60,13 +70,14 @@ export function TemplateVariableModal({
                 {varNames.length !== 1 ? 's' : ''} in this template:
               </p>
 
-              {varNames.map((varName) => (
+              {varNames.map((varName, index) => (
                 <div key={varName} className="space-y-2">
-                  <label className="block text-sm font-medium text-zinc-300">
+                  <label htmlFor={`template-variable-${index}`} className="block text-sm font-medium text-zinc-300">
                     {varName}
                   </label>
                   <textarea
                     aria-label={varName}
+                    id={`template-variable-${index}`} autoFocus={index === 0}
                     placeholder={`Enter ${varName}...`}
                     value={Object.prototype.hasOwnProperty.call(variables, varName) ? variables[varName] : ''}
                     onChange={(e) => handleUpdate(varName, e.target.value)}

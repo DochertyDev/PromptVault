@@ -194,7 +194,7 @@ const PromptCard: React.FC<PromptCardProps> = ({
            </button>
         </div>
         {/* Desktop: hover-reveal. Mobile: always visible */}
-        <div className="flex items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity">
+        <div className="flex items-center gap-1 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity">
           <button
             onClick={(e) => { e.stopPropagation(); onEdit(prompt); }}
             className="p-1.5 text-zinc-400 hover:text-accent hover:bg-accent-light rounded transition-colors"

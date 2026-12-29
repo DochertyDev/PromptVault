@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import Sidebar from './components/Sidebar';
 import PromptCard from './components/PromptCard';
 import { CombinedPromptModal } from './components/CombinedPromptModal';
@@ -177,6 +177,15 @@ const App: React.FC = () => {
   const [selectedPromptIds, setSelectedPromptIds] = useState<Set<string>>(new Set());
   const [showTemplateVariableModal, setShowTemplateVariableModal] = useState(false);
   const [templateToFill, setTemplateFill] = useState<Prompt | null>(null);
+  const templateTrigger = useRef<HTMLElement | null>(null);
+
+  // An async copy can settle before React removes inert from the opener.
+  useLayoutEffect(() => {
+    if (showTemplateVariableModal) return;
+    templateTrigger.current?.focus();
+    templateTrigger.current = null;
+  }, [showTemplateVariableModal]);
+
   const [showBulkTagsModal, setShowBulkTagsModal] = useState(false);
   const [showBulkMoveModal, setShowBulkMoveModal] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -484,6 +493,7 @@ const App: React.FC = () => {
   };
 
   const handleTemplateRequest = (prompt: Prompt) => {
+    templateTrigger.current = document.activeElement as HTMLElement | null;
     setTemplateFill(prompt);
     setShowTemplateVariableModal(true);
   };
@@ -954,8 +964,11 @@ const App: React.FC = () => {
                     if (e.nativeEvent.isComposing) return;
                     const firstMatch = filteredPrompts[0];
                     if (e.key === 'Enter' && firstMatch) {
-                      if (viewMode === 'grid') handleExpandPrompt(firstMatch);
-                      else openPrompt(firstMatch.id, null);
+                      if (viewMode === 'grid') {
+                        // Otherwise Enter also activates the newly focused preview close button.
+                        e.preventDefault();
+                        handleExpandPrompt(firstMatch);
+                      } else openPrompt(firstMatch.id, null);
                     }
                     if (e.key === 'ArrowDown' && viewMode === 'list' && active) {
                       e.preventDefault();
@@ -1101,6 +1114,7 @@ const App: React.FC = () => {
       <CombinedPromptModal
         category={categories.find(category => category.id === promptModalPrompt?.categoryId)}
         isOpen={promptModalOpen}
+        suspended={showTemplateVariableModal}
         onClose={() => {
           setPromptModalOpen(false);
           setPromptModalPrompt(null);
