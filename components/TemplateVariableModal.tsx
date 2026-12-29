@@ -1,32 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
-import { X, Copy, AlertCircle } from 'lucide-react';
+import { CopyButton } from './CopyButton';
+import { useEffect, useState } from 'react';
+import { X, AlertCircle } from 'lucide-react';
 import { extractVariables, renderTemplate } from '../utils/templateVariables';
 
 interface TemplateVariableModalProps {
   isOpen: boolean;
   content: string;
   onClose: () => void;
-  onSubmit: (filledContent: string) => void;
 }
 
 export function TemplateVariableModal({
   isOpen,
   content,
   onClose,
-  onSubmit,
 }: TemplateVariableModalProps) {
   const [variables, setVariables] = useState<Record<string, string>>({});
-  const [copied, setCopied] = useState(false);
 
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    setVariables({});
-    setCopied(false);
-    return () => {
-      if (closeTimer.current !== null) clearTimeout(closeTimer.current);
-    };
-  }, [isOpen, content]);
+  useEffect(() => { setVariables({}); }, [isOpen, content]);
 
   if (!isOpen) return null;
 
@@ -37,34 +27,6 @@ export function TemplateVariableModal({
       ...prev,
       [varName]: value,
     }));
-  };
-
-  const handleSubmit = () => {
-    const filledContent = renderTemplate(content, variables);
-
-    // Copy to clipboard
-    navigator.clipboard.writeText(filledContent).then(() => {
-      setCopied(true);
-      closeTimer.current = setTimeout(() => {
-        setCopied(false);
-        onClose();
-      }, 1500);
-    });
-
-    onSubmit(filledContent);
-  };
-
-  const handleCopyAsIs = () => {
-    // Copy template without replacing variables
-    navigator.clipboard.writeText(content).then(() => {
-      setCopied(true);
-      closeTimer.current = setTimeout(() => {
-        setCopied(false);
-        onClose();
-      }, 1500);
-    });
-
-    onSubmit(content);
   };
 
   const allFilled = varNames.every((v) => Object.prototype.hasOwnProperty.call(variables, v) && variables[v].trim());
@@ -89,7 +51,7 @@ export function TemplateVariableModal({
           {varNames.length === 0 ? (
             <div className="flex items-start gap-3 p-4 bg-yellow-950/30 border border-yellow-800/30 rounded-lg text-yellow-400 text-sm">
               <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-              <p>No variables found. Copying template directly...</p>
+              <p>This template has no variables. Copy it as-is.</p>
             </div>
           ) : (
             <div className="space-y-6">
@@ -104,6 +66,7 @@ export function TemplateVariableModal({
                     {varName}
                   </label>
                   <textarea
+                    aria-label={varName}
                     placeholder={`Enter ${varName}...`}
                     value={Object.prototype.hasOwnProperty.call(variables, varName) ? variables[varName] : ''}
                     onChange={(e) => handleUpdate(varName, e.target.value)}
@@ -117,37 +80,19 @@ export function TemplateVariableModal({
         </div>
 
         {/* Footer */}
-        <div className="p-6 border-t border-black-300 flex justify-end gap-3">
+        <div className="p-4 border-t border-black-300 flex flex-wrap justify-end gap-2">
           <button
             onClick={onClose}
             className="px-4 py-2 rounded-lg text-zinc-300 hover:text-white hover:bg-black-200 transition-colors font-medium"
           >
             Cancel
           </button>
-          <button
-            onClick={handleCopyAsIs}
-            className="px-4 py-2 rounded-lg text-zinc-300 border border-black-300 hover:bg-black-200 transition-colors font-medium flex items-center gap-2"
-          >
-            <Copy className="w-4 h-4" />
-            Copy as-is
-          </button>
-          <button
-            onClick={handleSubmit}
-            disabled={varNames.length > 0 && !allFilled}
-            className="px-6 py-2 bg-accent hover:bg-accent-hover text-black rounded-lg font-medium shadow-lg shadow-accent/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-2"
-          >
-            {copied ? (
-              <>
-                <Copy className="w-4 h-4" />
-                Copied!
-              </>
-            ) : (
-              <>
-                <Copy className="w-4 h-4" />
-                Copy with Variables
-              </>
-            )}
-          </button>
+          <CopyButton text={content} scope={variables} label="Copy as-is" confirmation="Template copied"
+            className="tool border border-black-300" onCopied={onClose} />
+          {varNames.length > 0 && (
+            <CopyButton text={renderTemplate(content, variables)} scope={variables} label="Copy with Variables"
+              className="tool primary disabled:opacity-50" disabled={!allFilled} onCopied={onClose} />
+          )}
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
+import { CopyButton } from './CopyButton';
 import {
-  Copy, Workflow,
+  Workflow,
   Trash2,
   FolderOpen,
   Tag,
@@ -11,7 +12,7 @@ interface BulkActionsBarProps {
   disabled: boolean;
   selectedCount: number;
   onWorkflow: () => void;
-  onCopy: () => void;
+  getSelectionText: () => string;
   onDelete: () => void;
   onMove: () => void;
   onTags: () => void;
@@ -21,7 +22,7 @@ interface BulkActionsBarProps {
 
 export function BulkActionsBar({
   disabled, selectedCount,
-  onWorkflow, onCopy,
+  onWorkflow, getSelectionText,
   onDelete,
   onMove,
   onTags,
@@ -57,14 +58,9 @@ export function BulkActionsBar({
           <button onClick={onWorkflow} title="Workflow from selection" className="tool">
             <Workflow /><span className="hidden sm:inline">Workflow</span>
           </button>
-          <button
-            onClick={onCopy}
-            className="inline-flex items-center gap-2 px-2 py-3 rounded bg-black-300 hover:bg-black-400 text-gray-300 hover:text-white transition"
-            title="Copy selected prompts to clipboard"
-          >
-            <Copy className="w-4 h-4" />
-            <span className="hidden sm:inline text-sm">Copy</span>
-          </button>
+          <CopyButton text={getSelectionText} title="Copy selected prompts to clipboard"
+            confirmation={`${selectedCount} ${selectedCount === 1 ? 'prompt' : 'prompts'} copied`}
+            onCopied={onClearSelection} disabled={disabled} className="tool" />
 
           <button
             onClick={onTags}

@@ -1,5 +1,6 @@
+import { CopyButton } from './CopyButton';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Copy, Check, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { extractVariables, renderTemplate } from '../utils/templateVariables';
 import { Workflow, WorkflowRunState, WorkflowStepWithPrompt } from '../types';
 
@@ -17,7 +18,6 @@ const WorkflowRunnerModal: React.FC<WorkflowRunnerModalProps> = ({
   onClose,
 }) => {
   const [runState, setRunState] = useState<WorkflowRunState | null>(null);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (isOpen && workflow) {
@@ -26,17 +26,10 @@ const WorkflowRunnerModal: React.FC<WorkflowRunnerModalProps> = ({
         currentStepIndex: 0,
         valuesByStepId: {},
       });
-      setCopied(false);
     } else {
       setRunState(null);
-      setCopied(false);
     }
   }, [isOpen, workflow]);
-
-  // Reset copied state whenever the step changes
-  useEffect(() => {
-    setCopied(false);
-  }, [runState?.currentStepIndex]);
 
   const currentStep = useMemo(() => {
     if (!runState) return null;
@@ -105,12 +98,6 @@ const WorkflowRunnerModal: React.FC<WorkflowRunnerModalProps> = ({
         currentStepIndex: Math.min(steps.length - 1, prev.currentStepIndex + 1),
       };
     });
-  };
-
-  const copyRenderedContent = () => {
-    navigator.clipboard.writeText(renderedContent);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   };
 
   return (
@@ -229,26 +216,9 @@ const WorkflowRunnerModal: React.FC<WorkflowRunnerModalProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <h4 className="text-sm font-semibold text-white">Rendered Output</h4>
-                  <button
-                    onClick={copyRenderedContent}
-                    className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-200 ${
-                      copied
-                        ? 'bg-green-500/15 text-green-400 border border-green-500/30'
-                        : 'bg-black-200 text-zinc-400 hover:text-accent hover:bg-accent-light border border-black-300'
-                    }`}
-                  >
-                    {copied ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" />
-                        Copied!
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        Copy
-                      </>
-                    )}
-                  </button>
+                  <CopyButton key={currentStep.step.id} text={renderedContent}
+                    confirmation={`Step ${runState.currentStepIndex + 1} copied`}
+                    className="tool border border-black-300 text-sm text-zinc-300" />
                 </div>
                 <div className="rounded-xl border border-black-300 bg-black-200 px-4 py-4 text-sm text-zinc-200 whitespace-pre-wrap leading-relaxed max-h-56 overflow-y-auto">
                   {renderedContent}
