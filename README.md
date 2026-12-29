@@ -26,7 +26,7 @@ PromptVault
 <br />
 
 <div align="center">
-<img src="images/screenshot.png" alt="PromptVault Screenshot" width="800" style="border-radius: 16px; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.2); transform: perspective(1000px) rotateX(2deg); transition: transform 0.3s ease;">
+<img src="images/screenshot.png" alt="PromptVault desktop workspace with the prompt library beside a release notes template and its variable fields" width="800" style="border-radius: 16px; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.2); transform: perspective(1000px) rotateX(2deg); transition: transform 0.3s ease;">
 </div>
 
 ***
@@ -110,7 +110,7 @@ CI using Node.js 22 and the committed dependency lockfile.
     ```sh
     npm run dev
     ```
-    The application will typically open in your default browser at `http://localhost:5173`.
+    Open the URL printed by Vite, usually `http://localhost:3000/PromptVault/`.
 
 5.  Build for production (optional):
 
@@ -147,7 +147,7 @@ The check uses a fresh browser context, blocks third-party requests and exercise
 
 ### Using the library
 
-1.  **Add New Prompts:** Click the "New" button (usually a plus icon) to open the editor. Enter your prompt's title, content (which supports markdown), select a category, and add relevant tags. Enable the **Template** toggle if your prompt contains `{variable}` placeholders.
+1.  **Add New Prompts:** Choose **New prompt** in the sidebar or tap **+** on a phone to open the editor. Enter your prompt's title, content (which supports markdown), select a category, and add relevant tags. Enable the **Template** toggle if your prompt contains `{variable}` placeholders.
 2.  **Organize with Categories & Tags:** Use the sidebar to create and manage categories. Assign categories and tags to your prompts to keep them organized. Click on tags in the sidebar or on prompt cards to filter by them.
 3.  **Search and filter** with Ctrl/⌘ K. Type part of a title, body or tag. Choose a matching category or tag, use the star to filter favorites, or change the sort order. Press Enter to open the first result.
 4.  **Read and edit** by choosing a row. On phones, use the back arrow to return to the list. Use **Expand** for a larger preview or switch to grid view for cards.
@@ -158,7 +158,7 @@ The check uses a fresh browser context, blocks third-party requests and exercise
 ### Working with Workflows
 
 1.  **Switch to Workflows:** Choose **Workflows** in the sidebar. On phones, open the menu first.
-2.  **Create a Workflow:** Click **New**, give it a name and optional description, and save. You can also select prompts first in the library and click **Workflow from Selection** to pre-populate steps automatically.
+2.  **Create a Workflow:** Click **New**, give it a name and optional description, and save. You can also select prompts first in the library and choose **Workflow** in the bulk actions bar to pre-populate steps automatically.
 3.  **Manage Steps:** Inside a workflow, use the **Add Prompts** button to add prompts from your vault as steps. Use the up/down arrow controls to reorder steps, or remove any step with the trash icon. Steps are automatically renumbered after any change.
 4.  **Run a Workflow:** Click the **Run** button on any workflow card or detail view to open the Workflow Runner. Step through each prompt in sequence. Template steps will ask you to fill in variables before proceeding to the next step. Use the **Copy** button on each step to copy the rendered output — a green confirmation appears on successful copy. On the final step, click **Finish** to close the runner.
 5.  **Export & Import Workflows:** Use the **Export** button on a workflow to download it as a CSV, or **Export All** to download every workflow in one file. On the Workflows list page, use the **Import** button to re-import a previously exported workflow CSV. The optional `prompt_id` column links shared steps within one file. Import checks title, exact content and template status before reusing a prompt. Older files still work. Review warnings for title-only links and skipped ambiguous steps.
@@ -181,7 +181,7 @@ PromptVault has no vault server or account sync.
 -   **Local storage:** IndexedDB is the primary store. PromptVault also copies each collection to localStorage. If a save fails, the latest change may exist only in localStorage. If the backup fails, it may be stale. Follow the recovery banner and download available copies before clearing data or resolving conflicts. Both stores belong to the same browser profile and site origin.
 -   **Offline use:** Once the app and vault have loaded, you can search, edit and save prompts and work with workflows in that open tab without a connection, provided browser storage is available. Reloading or reopening may require a connection to fetch the app files. There is no service worker. Remote images in your Markdown and external links may also need a connection.
 -   **No Authentication:** Since data is stored locally, there is no user authentication system. Access to your prompts is controlled by access to your local browser profile.
--   **No External APIs:** The application does not interact with any external APIs for data storage or retrieval, further enhancing data privacy.
+-   **Remote images:** Markdown previews, including the desktop split editor and expanded prompts, can request images from external sites. The plain-text reader displays the image syntax without loading those images.
 -   **Browser Security:** The security of your data primarily depends on the security of your web browser and operating system. Ensure your browser is up-to-date and your system is protected.
 
 ## ❓ Troubleshooting
