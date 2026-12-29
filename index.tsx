@@ -1,3 +1,4 @@
+import { ClipboardProvider } from './components/CopyButton';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles/app.css';
@@ -13,6 +14,6 @@ if (!rootElement) {
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
-    <App />
+    <ClipboardProvider><App /></ClipboardProvider>
   </React.StrictMode>
 );

@@ -101,6 +101,129 @@ def check_reader(page):
     button('Back to library').tap()
 
 
+def check_clipboard(page):
+    """Exercise all non-reader copy actions without accessing the system clipboard."""
+    def button(name):
+        return page.get_by_role('button', name=name, exact=True)
+
+    page.set_viewport_size({'width': 1360, 'height': 850})
+    page.evaluate("""() => {
+        window.writes = [];
+        window.stub = mode => Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: mode === 'missing' ? undefined : { writeText: text => {
+                writes.push(text);
+                if (mode === 'deny') return Promise.reject(new DOMException('Denied', 'NotAllowedError'));
+                return new Promise(resolve => { window.finishWrite = resolve; });
+            }}
+        });
+    }""")
+    dialog = page.get_by_role('dialog', name='Clipboard unavailable')
+    field = dialog.get_by_role('textbox', name='Text to copy')
+    status = page.get_by_role('status').filter(has_text='copied')
+
+    def recover(action, confirmation, verify=lambda: None, capture=False):
+        page.evaluate("stub('missing')")
+        action.click()
+        expect(field).to_be_focused()
+        expected = field.input_value()
+        assert expected
+        expect(status).to_have_count(0)
+        page.keyboard.press('Escape')
+        expect(dialog).to_be_hidden()
+        verify()
+
+        page.evaluate("stub('deny')")
+        action.click()
+        expect(field).to_be_focused()
+        assert field.evaluate('(e) => e.selectionStart === 0 && e.selectionEnd === e.value.length')
+        assert field.input_value() == expected == page.evaluate('writes.at(-1)')
+        expect(status).to_have_count(0)
+        if capture and os.getenv('COPY_SCREENSHOT'):
+            page.mouse.move(0, 0)
+            page.screenshot(path=os.environ['COPY_SCREENSHOT'])
+
+        page.evaluate("stub('delay')")
+        count = page.evaluate('writes.length')
+        retry = button('Try again').element_handle()
+        retry.click()
+        retry.evaluate('button => button.click()')
+        assert page.evaluate('writes.length') == count + 1
+        assert page.evaluate('writes.at(-1)') == expected
+        expect(status).to_have_count(0)
+        verify()
+        page.evaluate('finishWrite()')
+        expect(dialog).to_be_hidden()
+        expect(status).to_have_text(confirmation)
+        return expected
+
+    regular, template = 'React Component Generator', 'Blog Post Outline'
+    page.get_by_title('Grid view').click()
+
+    def card(title):
+        return page.locator('div.group').filter(has=page.get_by_title(title, exact=True))
+
+    plain = recover(card(regular).get_by_text('Copy', exact=True), 'Prompt copied', capture=True)
+    card(regular).get_by_title('Expand Prompt').click()
+    preview = page.get_by_role('dialog', name='Prompt preview')
+    assert recover(preview.get_by_text('Copy', exact=True), 'Prompt copied') == plain
+    expect(preview.get_by_role('button', name='Copy', exact=True)).to_be_focused()
+    page.keyboard.press('Escape')
+
+    value = 'Synthetic $& $$ {topic}'
+    topic = page.get_by_placeholder('Enter topic...', exact=True)
+    for label, message in [('Copy as-is', 'Template copied'), ('Copy with Variables', 'Prompt copied')]:
+        card(template).get_by_text('Copy', exact=True).click()
+        topic.fill(value)
+        output = recover(button(label), message, lambda: expect(topic).to_have_value(value))
+        expect(topic).to_be_hidden()
+        if label == 'Copy as-is':
+            raw = output
+            assert '{topic}' in raw and value not in raw
+        else:
+            assert output == raw.replace('{topic}', value)
+
+    page.get_by_title('List view').click()
+    boxes = [page.get_by_label('Select ' + title) for title in (regular, template)]
+
+    def select():
+        for box in boxes:
+            box.focus()
+            box.press('Space')
+
+    def selected():
+        for box in boxes:
+            expect(box).to_be_checked()
+
+    select()
+    combined = recover(page.get_by_title('Copy selected prompts to clipboard'), '2 prompts copied', selected)
+    assert combined == f'{regular}\n{plain}\n\n---\n\n{template}\n{raw}'
+    for box in boxes:
+        expect(box).not_to_be_checked()
+
+    select()
+    page.get_by_title('Workflow from selection').click()
+    page.get_by_placeholder('Example: Content Publishing Workflow').fill('Synthetic workflow')
+    button('Create Workflow').click()
+    assert recover(page.get_by_title('Copy prompt content').last, 'Prompt copied') == raw
+    button('Run').click()
+    button('Next').click()
+    topic = page.get_by_placeholder('Enter topic', exact=True)
+    topic.fill(value)
+
+    def same_step():
+        expect(topic).to_have_value(value)
+        expect(page.get_by_text('Step 2 of 2')).to_be_visible()
+
+    assert recover(button('Copy'), 'Step 2 copied', same_step) == output
+    same_step()
+    button('Copy').click()
+    button('Previous').click()
+    page.evaluate('finishWrite()')
+    expect(page.get_by_text('Step 1 of 2')).to_be_visible()
+    expect(status).to_have_count(0)
+
+
 def check():
     origin = f"http://127.0.0.1:{int(os.getenv('PREVIEW_PORT', '4173'))}"
     errors = []
@@ -118,6 +241,8 @@ def check():
 
         page.route('**/*', local_only)
         page.goto(origin + '/PromptVault/')
+        check_clipboard(page)
+        page.reload()
         search = page.get_by_label('Search prompts')
         sort = page.get_by_label('Sort prompts')
         for width in (320, 390):

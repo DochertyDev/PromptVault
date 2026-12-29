@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import Sidebar from './components/Sidebar';
 import PromptCard from './components/PromptCard';
 import { CombinedPromptModal } from './components/CombinedPromptModal';
@@ -455,10 +455,6 @@ const App: React.FC = () => {
     setPrompts(prompts.map((p) => (p.id === id ? { ...p, isFavorite: !p.isFavorite } : p)));
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-  };
-
   const handleTagClick = (tag: string | null) => {
     setSelectedTag((current) => (current === tag ? null : tag));
     setSearchQuery('');
@@ -534,12 +530,10 @@ const App: React.FC = () => {
     return true;
   };
 
-  const handleBulkCopy = () => {
+  const getSelectionText = useCallback(() => {
     const selectedPrompts = prompts.filter((p) => selectedPromptIds.has(p.id));
-    const textToCopy = selectedPrompts.map((p) => `${p.title}\n${p.content}`).join('\n\n---\n\n');
-    navigator.clipboard.writeText(textToCopy);
-    setSelectedPromptIds(new Set());
-  };
+    return selectedPrompts.map((p) => `${p.title}\n${p.content}`).join('\n\n---\n\n');
+  }, [prompts, selectedPromptIds]);
 
   const handleBulkExport = () => {
     try {
@@ -1034,7 +1028,6 @@ const App: React.FC = () => {
                           category={categories.find((c) => c.id === prompt.categoryId)}
                           onEdit={handleEditPrompt}
                           onDelete={handleDeletePrompt}
-                          onCopy={copyToClipboard}
                           onToggleFavorite={handleToggleFavorite}
                           onTagClick={handleTagClick}
                           selectedTag={selectedTag}
@@ -1124,7 +1117,6 @@ const App: React.FC = () => {
         categories={categories}
         mode={promptModalMode}
         onTemplateRequest={handleTemplateRequest}
-        onCopy={copyToClipboard}
       />
 
       <ImportResultModal
@@ -1150,7 +1142,6 @@ const App: React.FC = () => {
           setShowTemplateVariableModal(false);
           setTemplateFill(null);
         }}
-        onSubmit={() => {}}
       />
 
       <BulkTagsModal
@@ -1174,7 +1165,7 @@ const App: React.FC = () => {
         disabled={modalOpen || mobileSidebarOpen}
         onWorkflow={() => handleOpenCreateWorkflow(Array.from(selectedPromptIds))}
         selectedCount={selectedPromptIds.size}
-        onCopy={handleBulkCopy}
+        getSelectionText={getSelectionText}
         onDelete={handleBulkDelete}
         onMove={() => setShowBulkMoveModal(true)}
         onTags={() => setShowBulkTagsModal(true)}

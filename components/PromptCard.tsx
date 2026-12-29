@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import { CopyButton } from './CopyButton';
+import React from 'react';
 import { Prompt, Category, ViewMode } from '../types';
-import { Copy, Check, Edit, Trash2, Tag, Calendar, Star, FileText, Maximize2 } from 'lucide-react';
+import { Edit, Trash2, Tag, Calendar, Star, FileText, Maximize2 } from 'lucide-react';
 import { TagBadge } from './TagBadge';
 
 interface PromptCardProps {
@@ -8,7 +9,6 @@ interface PromptCardProps {
   category?: Category;
   onEdit: (prompt: Prompt) => void;
   onDelete: (id: string) => void;
-  onCopy: (content: string) => void;
   onToggleFavorite: (id: string) => void;
   onTagClick: (tag: string) => void;
   selectedTag?: string | null;
@@ -24,7 +24,6 @@ const PromptCard: React.FC<PromptCardProps> = ({
   category, 
   onEdit, 
   onDelete, 
-  onCopy, 
   onToggleFavorite,
   onTagClick,
   selectedTag,
@@ -34,19 +33,6 @@ const PromptCard: React.FC<PromptCardProps> = ({
   onTemplateRequest,
   onExpand,
 }) => {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (prompt.isTemplate && onTemplateRequest) {
-      onTemplateRequest(prompt);
-    } else {
-      onCopy(prompt.content);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
-
   const handleCardClick = (e: React.MouseEvent) => {
     if ((e as any).ctrlKey || (e as any).metaKey) {
       e.preventDefault();
@@ -144,17 +130,9 @@ const PromptCard: React.FC<PromptCardProps> = ({
             </button>
           </div>
           
-          <button
-            onClick={handleCopy}
-            className={`flex items-center justify-center w-8 h-8 rounded-lg transition-all duration-200 ${
-              copied
-                ? 'bg-green-500/20 text-green-400'
-                : 'bg-accent hover:bg-accent-hover text-black shadow-lg shadow-accent/20'
-            }`}
-            title="Copy Prompt"
-          >
-            {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-          </button>
+          <CopyButton text={prompt.content} iconOnly title="Copy Prompt"
+            onPrepare={prompt.isTemplate && onTemplateRequest ? () => onTemplateRequest(prompt) : undefined}
+            className="tool primary" />
 
           <button
             onClick={(e) => { e.stopPropagation(); onExpand?.(prompt); }}
@@ -274,26 +252,9 @@ const PromptCard: React.FC<PromptCardProps> = ({
           </div>
           
           <div className="flex items-center gap-2">
-            <button
-              onClick={handleCopy}
-              className={`flex items-center gap-2 px-3 md:px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 ${
-                copied
-                  ? 'bg-green-500/20 text-green-400'
-                  : 'bg-accent hover:bg-accent-hover text-black shadow-lg shadow-accent/20'
-              }`}
-            >
-              {copied ? (
-                <>
-                  <Check className="w-4 h-4" />
-                  <span className="hidden sm:inline">Copied</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-4 h-4" />
-                  <span className="hidden sm:inline">Copy</span>
-                </>
-              )}
-            </button>
+            <CopyButton text={prompt.content}
+              onPrepare={prompt.isTemplate && onTemplateRequest ? () => onTemplateRequest(prompt) : undefined}
+              className="tool primary text-sm" />
 
             <button
               onClick={(e) => { e.stopPropagation(); onExpand?.(prompt); }}

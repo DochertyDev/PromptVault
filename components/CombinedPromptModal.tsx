@@ -1,5 +1,6 @@
+import { CopyButton } from './CopyButton';
 import { useState, useEffect, useRef } from 'react';
-import { X, ChevronLeft, Copy, Check, Edit, Save } from 'lucide-react';
+import { X, ChevronLeft, Edit, Save } from 'lucide-react';
 import { Prompt, Category } from '../types';
 import { CustomSelect } from './CustomSelect';
 import { TagBadge } from './TagBadge';
@@ -15,7 +16,6 @@ interface CombinedPromptModalProps {
   onClose: () => void;
   onSave: (promptData: Omit<Prompt, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => Promise<boolean>;
   onTemplateRequest?: (prompt: Prompt) => void;
-  onCopy: (content: string) => void;
   mode?: 'view' | 'edit';
 }
 
@@ -27,12 +27,10 @@ export function CombinedPromptModal({
   onClose,
   onSave,
   onTemplateRequest,
-  onCopy,
   mode = 'view',
 }: CombinedPromptModalProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [copied, setCopied] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
 
   // Edit form state
@@ -56,7 +54,6 @@ export function CombinedPromptModal({
     if (!isOpen) return;
     loadDraft();
     setIsEditing(mode === 'edit');
-    setCopied(false);
   }, [isOpen, prompt, mode]);
 
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -76,17 +73,6 @@ export function CombinedPromptModal({
     if (isEditing && changed && !window.confirm('Discard unsaved changes?')) return;
     setIsEditing(false);
     if (!returnToPreview) onClose();
-  };
-
-  const handleCopy = () => {
-    if (!prompt) return;
-    if (prompt.isTemplate && onTemplateRequest) {
-      onTemplateRequest(prompt);
-    } else {
-      onCopy(prompt.content);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
   };
 
   const handleSave = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -323,26 +309,9 @@ export function CombinedPromptModal({
                 <Edit className="w-4 h-4" />
                 Edit
               </button>
-              <button
-                onClick={handleCopy}
-                className={`px-6 py-2 rounded-lg font-medium shadow-lg transition-all duration-200 flex items-center gap-2 ${
-                  copied
-                    ? 'bg-green-500/20 text-green-400 border border-green-500/50 shadow-green-500/10'
-                    : 'bg-accent hover:bg-accent-hover text-black shadow-accent/20 border border-accent'
-                }`}
-              >
-                {copied ? (
-                  <>
-                    <Check className="w-4 h-4" />
-                    Copied!
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-4 h-4" />
-                    Copy
-                  </>
-                )}
-              </button>
+              <CopyButton text={prompt.content}
+                onPrepare={prompt.isTemplate && onTemplateRequest ? () => onTemplateRequest(prompt) : undefined}
+                className="tool primary text-sm" />
             </>
           ) : null}
         </div>

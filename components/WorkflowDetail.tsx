@@ -1,3 +1,4 @@
+import { CopyButton } from './CopyButton';
 import React from 'react';
 import {
   ArrowLeft,
@@ -7,7 +8,6 @@ import {
   Play,
   Plus,
   Trash2,
-  Copy,
   Download,
 } from 'lucide-react';
 import { Workflow, WorkflowStepWithPrompt } from '../types';
@@ -155,13 +155,8 @@ const WorkflowDetail: React.FC<WorkflowDetailProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 self-end lg:self-start">
-                  <button
-                    onClick={() => navigator.clipboard.writeText(prompt.content)}
-                    className="rounded-lg p-2 text-zinc-400 transition hover:bg-black-200 hover:text-white"
-                    title="Copy prompt content"
-                  >
-                    <Copy className="h-4 w-4" />
-                  </button>
+                  <CopyButton text={prompt.content} iconOnly title="Copy prompt content"
+                    className="tool text-zinc-400 hover:text-accent" />
 
                   <button
                     onClick={() => onMoveStep(step.id, -1)}
