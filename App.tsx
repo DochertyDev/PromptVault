@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
+import { flushSync } from 'react-dom';
 import Sidebar from './components/Sidebar';
 import PromptCard from './components/PromptCard';
 import { CombinedPromptModal } from './components/CombinedPromptModal';
@@ -106,6 +107,9 @@ function downloadCollection(name: string, { data, label, extension }: RecoveryFi
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+const copyKeys = 'Control+Enter Meta+Enter';
+
 const App: React.FC = () => {
   const [categories, setCategories, categoriesLoaded, , , stageCategories, categoriesRecovery] = useIndexedDB<Category[]>('pv_categories', INITIAL_CATEGORIES);
   const [prompts, setPrompts, promptsLoaded, , , stagePrompts, promptsRecovery] = useIndexedDB<Prompt[]>('pv_prompts', INITIAL_PROMPTS);
@@ -150,6 +154,25 @@ const App: React.FC = () => {
   const closeReader = () => {
     setReading(false);
     requestAnimationFrame(() => (lastRow.current?.isConnected ? lastRow.current : search.current)?.focus());
+  };
+
+  const copyButton = useRef<HTMLButtonElement>(null);
+  const quickCopy = (event: React.KeyboardEvent, id: string, row: HTMLButtonElement | null) => {
+    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) ||
+        event.altKey || event.shiftKey || event.nativeEvent.isComposing) return false;
+    event.preventDefault();
+    if (event.repeat || copyButton.current?.getAttribute('aria-disabled') === 'true') return true;
+
+    lastRow.current = row;
+    // Mount the chosen pane before clicking, within the clipboard user gesture.
+    flushSync(() => {
+      setActiveId(id);
+      setReading(true);
+    });
+    const button = copyButton.current;
+    button?.focus();
+    button?.click();
+    return true;
   };
 
   const openPrompt = (id: string, row: HTMLButtonElement | null) => {
@@ -219,6 +242,8 @@ const App: React.FC = () => {
         return;
       }
       if (mainView === 'prompts' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if (e.isComposing || (e.target instanceof HTMLElement && e.target !== search.current &&
+            (e.target.isContentEditable || e.target.matches('input:read-write, textarea:read-write, select')))) return;
         e.preventDefault();
         setMobileSidebarOpen(false);
         setReading(false);
@@ -958,6 +983,8 @@ const App: React.FC = () => {
               <label className="search-row">
                 <Search size={18} />
                 <input type="search" ref={search} placeholder="Search prompts" aria-label="Search prompts"
+                  aria-keyshortcuts={viewMode === 'list' && active ? copyKeys : undefined}
+                  aria-description={viewMode === 'list' && active ? 'Control or Command plus Enter copies the first result.' : undefined}
                   value={searchQuery}
                   onChange={e => { setActiveId(null); setReading(false); setSearchQuery(e.target.value); }}
                   onKeyDown={e => {
@@ -968,14 +995,16 @@ const App: React.FC = () => {
                         // Otherwise Enter also activates the newly focused preview close button.
                         e.preventDefault();
                         handleExpandPrompt(firstMatch);
-                      } else openPrompt(firstMatch.id, null);
+                      } else if (!quickCopy(e, firstMatch.id, null)) openPrompt(firstMatch.id, null);
                     }
                     if (e.key === 'ArrowDown' && viewMode === 'list' && active) {
                       e.preventDefault();
                       document.querySelector<HTMLButtonElement>('.prompt-row button')?.focus();
                     }
                   }} />
-                {!searchQuery && <kbd className="hidden md:inline text-xs">⌘ K</kbd>}
+                {!searchQuery && <kbd className="hidden md:inline text-xs">{modifier} K</kbd>}
+                {searchQuery && viewMode === 'list' && active &&
+                  <kbd aria-hidden="true" className="hidden md:inline text-xs whitespace-nowrap">{modifier} ↵ Copy</kbd>}
               </label>
               <div className="flex items-center gap-1 my-2">
                 <h2 className="flex-1 font-semibold truncate pl-2">{getHeaderTitle()}
@@ -1012,7 +1041,10 @@ const App: React.FC = () => {
                 ) : viewMode === 'list' ? filteredPrompts.map(prompt => (
                   <div key={prompt.id} className="prompt-row" aria-current={active?.id === prompt.id}>
                     <button onClick={e => openPrompt(prompt.id, e.currentTarget)} aria-label={prompt.title}
+                      aria-keyshortcuts={copyKeys}
+                      aria-description="Control or Command plus Enter copies this prompt."
                       onKeyDown={e => {
+                        if (quickCopy(e, prompt.id, e.currentTarget)) return;
                         if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
                         e.preventDefault();
                         const row = e.currentTarget.parentElement;
@@ -1056,7 +1088,7 @@ const App: React.FC = () => {
                 )}
               </div>
             </section>
-            {viewMode === 'list' && active && <PromptPane key={active.id} prompt={active} categories={categories}
+            {viewMode === 'list' && active && <PromptPane copyButton={copyButton} key={active.id} prompt={active} categories={categories}
               onBack={closeReader} onEdit={handleEditPrompt} onExpand={handleExpandPrompt}
               onFavorite={handleToggleFavorite} onDelete={handleDeletePrompt}
               onTag={tag => { handleTagClick(tag); setReading(false); }} />}

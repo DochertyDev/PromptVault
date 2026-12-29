@@ -149,7 +149,7 @@ The check uses a fresh browser context, blocks third-party requests and exercise
 
 1.  **Add New Prompts:** Choose **New prompt** in the sidebar or tap **+** on a phone to open the editor. Enter your prompt's title, content (which supports markdown), select a category, and add relevant tags. Enable the **Template** toggle if your prompt contains `{variable}` placeholders.
 2.  **Organize with Categories & Tags:** Use the sidebar to create and manage categories. Assign categories and tags to your prompts to keep them organized. Click on tags in the sidebar or on prompt cards to filter by them.
-3.  **Search and filter** with Ctrl/⌘ K. Type part of a title, body or tag. Choose a matching category or tag, use the star to filter favorites, or change the sort order. Press Enter to open the first result.
+3.  **Search and filter** with Ctrl/⌘ K. Type part of a title, body or tag. Choose a matching category or tag, use the star to filter favorites, or change the sort order. Press Enter to open the first result. In list view, press Ctrl/⌘ Enter to copy the first result or use the arrow keys and Ctrl/⌘ Enter to copy a focused row. Templates focus the first missing variable before copying.
 4.  **Read and edit** by choosing a row. On phones, use the back arrow to return to the list. Use **Expand** for a larger preview or switch to grid view for cards.
 5.  **Copy prompts** directly from the reading pane. Fill template variables to see the text change before copying, or choose **Copy template** to keep the placeholders.
 6.  **Select multiple prompts** with the checkboxes at the left of each row. On desktop, hover or focus the row to reveal them. Use the bottom bar to copy, delete, move, tag, export or create a workflow.

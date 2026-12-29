@@ -19,6 +19,7 @@ export function CategoryDot({ index }: { index: number }) {
 }
 
 interface Props {
+  copyButton: React.Ref<HTMLButtonElement>;
   prompt: Prompt;
   categories: Category[];
   onBack: () => void;
@@ -29,7 +30,7 @@ interface Props {
   onTag: (tag: string) => void;
 }
 
-export function PromptPane({ prompt, categories, onBack, onEdit, onExpand, onFavorite, onDelete, onTag }: Props) {
+export function PromptPane({ copyButton, prompt, categories, onBack, onEdit, onExpand, onFavorite, onDelete, onTag }: Props) {
   const { busy, write } = useClipboard();
   const [values, setValues] = useState(new Map<string, string>());
   const [status, setStatus] = useState('');
@@ -120,7 +121,10 @@ export function PromptPane({ prompt, categories, onBack, onEdit, onExpand, onFav
           </div>
         </section>}
         <div className="flex flex-wrap gap-2 mt-6">
-          <button className="tool primary" type="submit" aria-disabled={busy}>{status === 'Prompt copied' ? <Check /> : <Copy />} Copy prompt</button>
+          <button ref={copyButton} className="tool primary" type="submit" aria-disabled={busy}
+            onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault(); }}>
+            {status === 'Prompt copied' ? <Check /> : <Copy />} Copy prompt
+          </button>
           {!!names.length && <button className="tool text-zinc-300" type="button" aria-disabled={busy} onClick={() => copy(true)}>Copy template</button>}
         </div>
         <p className="mt-3 text-sm text-accent" role="status">
