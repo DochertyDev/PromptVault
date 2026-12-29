@@ -6,10 +6,12 @@ import { CustomSelect } from './CustomSelect';
 import { TagBadge } from './TagBadge';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { wrapDialogTab } from '../utils/dialogFocus';
 import { hasMarkdownSyntax } from '../utils/markdownDetection';
 
 interface CombinedPromptModalProps {
   isOpen: boolean;
+  suspended?: boolean;
   prompt: Prompt | null;
   category?: Category;
   categories: Category[];
@@ -21,6 +23,7 @@ interface CombinedPromptModalProps {
 
 export function CombinedPromptModal({
   isOpen,
+  suspended,
   prompt,
   category,
   categories,
@@ -113,8 +116,9 @@ export function CombinedPromptModal({
   const containsMarkdown = prompt ? hasMarkdownSyntax(prompt.content) : false;
 
   return (
-    <div role="dialog" aria-label={isEditing ? 'Prompt editor' : 'Prompt preview'}
+    <div role="dialog" aria-modal="true" tabIndex={-1} inert={suspended} aria-label={isEditing ? 'Prompt editor' : 'Prompt preview'}
       onKeyDown={event => {
+        wrapDialogTab(event);
         if (event.key !== 'Escape' || saving || event.nativeEvent.isComposing) return;
         event.stopPropagation();
         requestClose();
@@ -126,10 +130,10 @@ export function CombinedPromptModal({
           <div className="flex-1 min-w-0 pr-4">
             {isEditing ? (
               <div className="space-y-2">
-                <label className="text-sm font-medium text-zinc-300">Title</label>
+                <label htmlFor="prompt-title" className="text-sm font-medium text-zinc-300">Title</label>
                 <input
                   type="text"
-                  autoFocus aria-label="Title" value={title}
+                  autoFocus id="prompt-title" value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="e.g., Coding Expert Persona"
                   className="w-full bg-black-200 border border-black-300 rounded-lg px-4 py-2.5 text-white focus:ring-2 focus:ring-accent focus:border-transparent outline-none transition-all"
@@ -173,8 +177,9 @@ export function CombinedPromptModal({
             // Edit Mode
             <form ref={formRef} onSubmit={handleSave} className="space-y-6">
               <div className="space-y-2">
-                <label className="text-sm font-medium text-zinc-300">Category</label>
+                <label htmlFor="prompt-category" className="text-sm font-medium text-zinc-300">Category</label>
                 <CustomSelect
+                  id="prompt-category"
                   value={categoryId}
                   onChange={(value) => setCategoryId(value)}
                   options={[
@@ -195,10 +200,10 @@ export function CombinedPromptModal({
               />
 
               <div className="space-y-2">
-                <label className="text-sm font-medium text-zinc-300">Tags (comma separated)</label>
+                <label htmlFor="prompt-tags" className="text-sm font-medium text-zinc-300">Tags (comma separated)</label>
                 <input
                   type="text"
-                  aria-label="Tags (comma separated)" value={tags}
+                  id="prompt-tags" value={tags}
                   onChange={(e) => setTags(e.target.value)}
                   placeholder="coding, python, debug"
                   className="w-full bg-black-200 border border-black-300 rounded-lg px-4 py-2.5 text-white focus:ring-2 focus:ring-accent focus:border-transparent outline-none transition-all"

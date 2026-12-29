@@ -13,6 +13,7 @@ interface CustomSelectProps {
   placeholder?: string;
   className?: string;
   disabled?: boolean;
+  id?: string;
   title?: string;
 }
 
@@ -23,6 +24,7 @@ export function CustomSelect({
   placeholder = 'Select an option',
   className = '',
   disabled = false,
+  id,
   title
 }: CustomSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -41,6 +43,7 @@ export function CustomSelect({
   }, []);
 
   const handleSelect = (selectedValue: string) => {
+    dropdownRef.current?.querySelector('button')?.focus();
     onChange(selectedValue);
     setIsOpen(false);
   };
@@ -59,6 +62,8 @@ export function CustomSelect({
     <div ref={dropdownRef} className={`relative w-full ${className}`}>
       <button
         type="button"
+        id={id}
+        aria-describedby={id && `${id}-value`}
         onClick={() => !disabled && setIsOpen(!isOpen)}
         aria-expanded={isOpen}
         onKeyDown={handleKeyDown}
@@ -66,7 +71,7 @@ export function CustomSelect({
         title={title}
         className="w-full bg-black-200 border border-black-300 rounded-lg px-4 py-2.5 text-white focus:ring-2 focus:ring-accent focus:border-transparent outline-none transition-all cursor-pointer flex items-center justify-between gap-2 hover:border-accent/50 disabled:opacity-50 disabled:cursor-not-allowed"
       >
-        <span className={selectedOption ? 'text-white' : 'text-zinc-400'}>
+        <span id={id && `${id}-value`} className={selectedOption ? 'text-white' : 'text-zinc-400'}>
           {selectedOption ? selectedOption.label : placeholder}
         </span>
         <ChevronDown 
