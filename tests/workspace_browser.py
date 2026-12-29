@@ -101,6 +101,70 @@ def check_reader(page):
     button('Back to library').tap()
 
 
+def check_quick_copy(page):
+    search = page.get_by_role('searchbox', name='Search prompts')
+    reader = page.locator('article')
+    for width in (1360, 390):
+        page.set_viewport_size({'width': width, 'height': 844})
+        page.evaluate("stub('delay')")
+        search.fill('React')
+        expect(search).to_have_attribute('aria-keyshortcuts', 'Control+Enter Meta+Enter')
+        search.dispatch_event('keydown', dict(key='Enter', ctrlKey=True, isComposing=True))
+        expect(search).to_be_focused()
+        search.press('Control+Enter')
+        copy = reader.get_by_role('button', name='Copy prompt', exact=True)
+        expect(copy).to_be_focused()
+        assert page.evaluate('writes.length') == 1
+        assert page.evaluate('writes[0]') == reader.locator('.prompt-text').inner_text()
+        if width == 1360:
+            search.press('Control+Enter')
+            expect(search).to_be_focused()
+            assert page.evaluate('writes.length') == 1
+        page.evaluate('finishWrite()')
+        expect(reader.get_by_role('status')).to_have_text('Prompt copied')
+
+        page.keyboard.press('Control+k')
+        expect(search).to_be_focused()
+        search.fill('No such result')
+        search.press('Control+Enter')
+        expect(search).to_be_focused()
+        search.fill('a')
+        search.press('ArrowDown')
+        blog = page.get_by_role('button', name='Blog Post Outline', exact=True)
+        if not blog.evaluate('el => el === document.activeElement'):
+            page.keyboard.press('ArrowDown')
+        expect(blog).to_be_focused()
+        page.keyboard.press('Meta+Enter')
+        topic = page.get_by_placeholder('Enter topic')
+        expect(topic).to_be_focused()
+        topic.fill('Synthetic')
+        topic.press('Control+k')
+        expect(topic).to_be_focused()
+        assert page.evaluate('writes.length') == 1
+        reader.get_by_role('button', name='Edit', exact=True).click()
+        title = page.get_by_label('Title', exact=True)
+        title.press('Control+k')
+        expect(title).to_be_focused()
+        title.press('Control+Enter')
+        expect(title).to_be_focused()
+        assert page.evaluate('writes.length') == 1
+        page.keyboard.press('Escape')
+        if width == 390:
+            topic.press('Escape')
+            expect(blog).to_be_focused()
+        page.evaluate("stub('deny')")
+        blog.press('Control+Enter')
+        field = reader.get_by_label('Prompt to copy')
+        expect(field).to_be_focused()
+        assert 'Synthetic' in field.input_value() == page.evaluate('writes[1]')
+        assert field.evaluate('el => !el.selectionStart && el.selectionEnd === el.value.length')
+        if width == 390:
+            field.press('Escape')
+            expect(blog).to_be_focused()
+        search.fill('')
+        page.evaluate('window.writes = []')
+
+
 def check_clipboard(page):
     """Exercise shared clipboard actions without accessing the system clipboard."""
     def button(name):
@@ -121,6 +185,8 @@ def check_clipboard(page):
             }}
         });
     }""")
+    check_quick_copy(page)
+    page.set_viewport_size({'width': 1360, 'height': 850})
     dialog = page.get_by_role('dialog', name='Clipboard unavailable')
     field = dialog.get_by_role('textbox', name='Text to copy')
     status = page.get_by_role('status').filter(has_text='copied')
