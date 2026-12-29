@@ -4,14 +4,42 @@ import { Check, ClipboardX, Copy, LoaderCircle, RotateCw, X } from 'lucide-react
 
 const ClipboardContext = createContext<{
   busy: boolean;
-  setBusy: (value: boolean) => void;
+  write: (text: string) => Promise<boolean> | null;
   announce: (message: string) => void;
 } | null>(null);
+
+export function useClipboard() {
+  return useContext(ClipboardContext)!;
+}
 
 // Keep confirmation visible after a successful copy closes the template or selection bar.
 export function ClipboardProvider({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
   const [message, announce] = useState('');
+  const writing = useRef(false);
+
+  // Lock synchronously, even before React renders busy controls. Only settlement
+  // releases the lock because dismissing a dialog cannot cancel a browser write.
+  function write(text: string) {
+    if (writing.current) return null;
+    writing.current = true;
+    setBusy(true);
+    announce('');
+    return writeAndRelease(text);
+  }
+
+  async function writeAndRelease(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  }
+
   useEffect(() => {
     if (!message) return;
     const timeout = setTimeout(() => announce(''), 2400);
@@ -19,7 +47,7 @@ export function ClipboardProvider({ children }: { children: React.ReactNode }) {
   }, [message]);
 
   return (
-    <ClipboardContext.Provider value={{ busy, setBusy, announce }}>
+    <ClipboardContext.Provider value={{ busy, write, announce }}>
       {children}
       <div role="status" className="pointer-events-none fixed inset-x-0 top-4 z-[80] flex justify-center">
         {message && <span className="flex items-center gap-2 rounded-xl border border-black-400 bg-black-200 px-4 py-3 text-sm font-medium text-white shadow-xl">
@@ -47,7 +75,7 @@ export function CopyButton({
   text, className, label = 'Copy', title, confirmation = 'Prompt copied',
   disabled, scope, iconOnly, onPrepare, onCopied,
 }: CopyButtonProps) {
-  const { busy, setBusy, announce } = useContext(ClipboardContext)!;
+  const { busy, write, announce } = useClipboard();
   const [pending, setPending] = useState(false);
   const [fallback, setFallback] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -73,25 +101,25 @@ export function CopyButton({
     };
   }, [fallback]);
 
+  function dismiss() {
+    attempt.current++;
+    setPending(false);
+    setFallback(null);
+  }
+
   async function copy(value: string) {
-    if (busy) return;
+    const result = write(value);
+    if (!result) return;
     const id = ++attempt.current;
-    announce('');
-    setBusy(true);
     setPending(true);
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch {
-      if (attempt.current === id) {
-        setFallback(value);
-        field.current?.select();
-      }
-      return;
-    } finally {
-      setBusy(false);
-      if (attempt.current === id) setPending(false);
-    }
+    const copied = await result;
     if (attempt.current !== id) return;
+    setPending(false);
+    if (!copied) {
+      setFallback(value);
+      field.current?.select();
+      return;
+    }
     setFallback(null);
     announce(confirmation);
     onCopied?.();
@@ -113,12 +141,12 @@ export function CopyButton({
       {fallback !== null && createPortal(
         <dialog ref={dialog} aria-labelledby="copy-heading" aria-describedby="copy-help"
           onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
-          onCancel={() => setFallback(null)}
+          onCancel={dismiss}
           className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-black-400 bg-black-100 p-5 text-white shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm">
           <div className="flex items-center gap-3">
             <span className="rounded-lg bg-accent-light p-2 text-accent"><ClipboardX size={20} /></span>
             <h2 id="copy-heading" className="flex-1 text-lg font-semibold">Clipboard unavailable</h2>
-            <button className="tool" aria-label="Close copy dialog" onClick={() => setFallback(null)}><X /></button>
+            <button className="tool" aria-label="Close copy dialog" onClick={dismiss}><X /></button>
           </div>
           <p id="copy-help" className="my-3 text-sm text-zinc-300">
             Copy the selected text manually or try again.

@@ -102,7 +102,7 @@ def check_reader(page):
 
 
 def check_clipboard(page):
-    """Exercise all non-reader copy actions without accessing the system clipboard."""
+    """Exercise shared clipboard actions without accessing the system clipboard."""
     def button(name):
         return page.get_by_role('button', name=name, exact=True)
 
@@ -114,13 +114,60 @@ def check_clipboard(page):
             value: mode === 'missing' ? undefined : { writeText: text => {
                 writes.push(text);
                 if (mode === 'deny') return Promise.reject(new DOMException('Denied', 'NotAllowedError'));
-                return new Promise(resolve => { window.finishWrite = resolve; });
+                return new Promise((resolve, reject) => {
+                    window.finishWrite = resolve;
+                    window.rejectWrite = reject;
+                });
             }}
         });
     }""")
     dialog = page.get_by_role('dialog', name='Clipboard unavailable')
     field = dialog.get_by_role('textbox', name='Text to copy')
     status = page.get_by_role('status').filter(has_text='copied')
+
+    # Only one promise may exist, whichever surface starts first. A blocked
+    # command must not queue a second write when the first one settles.
+    selection = page.get_by_label('Select Blog Post Outline')
+    bulk = page.get_by_title('Copy selected prompts to clipboard')
+    reader = page.locator('article').get_by_role('button', name='Copy prompt', exact=True)
+    selection.press('Space')
+    page.evaluate("stub('delay')")
+    for first, blocked, message in [(bulk, reader, '1 prompt copied'), (reader, bulk, 'Prompt copied')]:
+        if not selection.is_checked():
+            selection.press('Space')
+        count = page.evaluate('writes.length')
+        first.click()
+        expect(blocked).to_have_attribute('aria-disabled', 'true')
+        blocked.press('Enter')
+        expect(status).to_have_count(0)
+        assert page.evaluate('writes.length') == count + 1
+        page.evaluate('finishWrite()')
+        expect(status).to_have_text(message)
+        expect(dialog).to_be_hidden()
+        assert page.evaluate('writes.length') == count + 1
+    assert page.evaluate('writes[0] !== writes[1]')
+
+    # Dismissal invalidates the retry's UI, even though the write is still live.
+    for settle in ('rejectWrite', 'finishWrite'):
+        page.evaluate("stub('deny')")
+        bulk.click()
+        expect(field).to_be_focused()
+        page.evaluate("stub('delay')")
+        button('Try again').click()
+        page.keyboard.press('Escape')
+        expect(dialog).to_be_hidden()
+        expect(reader).to_have_attribute('aria-disabled', 'true')
+        count = page.evaluate('writes.length')
+        reader.press('Enter')
+        assert page.evaluate('writes.length') == count
+        page.evaluate(f'{settle}()')
+        expect(reader).to_have_attribute('aria-disabled', 'false')
+        expect(reader).to_be_focused()
+        expect(dialog).to_be_hidden()
+        expect(selection).to_be_checked()
+        expect(status).to_have_count(0)
+
+    selection.press('Space')
 
     def recover(action, confirmation, verify=lambda: None, capture=False):
         page.evaluate("stub('missing')")

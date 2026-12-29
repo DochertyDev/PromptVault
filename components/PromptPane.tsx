@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Braces, Check, ChevronLeft, Copy, Maximize2, Pencil, Star, Trash2 } from 'lucide-react';
+import { useClipboard } from './CopyButton';
 import type { Category, Prompt } from '../types';
 import { extractVariables, renderTemplate } from '../utils/templateVariables';
 
@@ -29,6 +30,7 @@ interface Props {
 }
 
 export function PromptPane({ prompt, categories, onBack, onEdit, onExpand, onFavorite, onDelete, onTag }: Props) {
+  const { busy, write } = useClipboard();
   const [values, setValues] = useState(new Map<string, string>());
   const [status, setStatus] = useState('');
   const [manualCopy, setManualCopy] = useState<{ raw: boolean; text: string } | null>(null);
@@ -58,23 +60,29 @@ export function PromptPane({ prompt, categories, onBack, onEdit, onExpand, onFav
 
   useEffect(resetCopy, [prompt.content, prompt.isTemplate, values]);
 
+  useEffect(() => {
+    if (busy) setStatus('');
+  }, [busy]);
+
   async function copy(raw = false) {
-    resetCopy();
-    const attempt = copyAttempt.current;
+    if (busy) return;
     const missing = names.findIndex(name => !values.get(name)?.trim());
     if (!raw && missing >= 0) {
+      resetCopy();
       form.current?.querySelectorAll('input')[missing]?.focus();
       setStatus('Fill in the remaining variables first.');
       return;
     }
     const text = raw || !names.length
       ? prompt.content : renderTemplate(prompt.content, Object.fromEntries(values));
-    try {
-      await navigator.clipboard.writeText(text);
-      if (attempt === copyAttempt.current) setStatus(raw ? 'Template copied' : 'Prompt copied');
-    } catch {
-      if (attempt === copyAttempt.current) setManualCopy({ raw, text });
-    }
+    const result = write(text);
+    if (!result) return;
+    resetCopy();
+    const attempt = copyAttempt.current;
+    const copied = await result;
+    if (attempt !== copyAttempt.current) return;
+    if (copied) setStatus(raw ? 'Template copied' : 'Prompt copied');
+    else setManualCopy({ raw, text });
   }
 
   return <article className="prompt-pane" tabIndex={-1} aria-label={prompt.title}>
@@ -112,8 +120,8 @@ export function PromptPane({ prompt, categories, onBack, onEdit, onExpand, onFav
           </div>
         </section>}
         <div className="flex flex-wrap gap-2 mt-6">
-          <button className="tool primary" type="submit">{status === 'Prompt copied' ? <Check /> : <Copy />} Copy prompt</button>
-          {!!names.length && <button className="tool text-zinc-300" type="button" onClick={() => copy(true)}>Copy template</button>}
+          <button className="tool primary" type="submit" aria-disabled={busy}>{status === 'Prompt copied' ? <Check /> : <Copy />} Copy prompt</button>
+          {!!names.length && <button className="tool text-zinc-300" type="button" aria-disabled={busy} onClick={() => copy(true)}>Copy template</button>}
         </div>
         <p className="mt-3 text-sm text-accent" role="status">
           {manualCopy ? 'Clipboard unavailable. Copy from the selected field below.' : status}
