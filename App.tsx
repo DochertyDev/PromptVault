@@ -317,7 +317,12 @@ const App: React.FC = () => {
   }, [selectedWorkflowId, workflowSteps, promptMap]);
 
   const active = filteredPrompts.find(p => p.id === activeId) ?? filteredPrompts[0];
-  const showReader = reading && !!active && viewMode === 'list';
+  const showReader = reading && active?.id === activeId && viewMode === 'list';
+
+  // A filtered-out or deleted prompt ends mobile reading, even if results later return.
+  useEffect(() => {
+    if (reading && active?.id !== activeId) setReading(false);
+  }, [reading, active?.id, activeId]);
 
   const getHeaderTitle = () => {
     if (mainView === 'workflows') {
@@ -953,9 +958,10 @@ const App: React.FC = () => {
                   onChange={e => { setActiveId(null); setReading(false); setSearchQuery(e.target.value); }}
                   onKeyDown={e => {
                     if (e.nativeEvent.isComposing) return;
-                    if (e.key === 'Enter' && active) {
-                      if (viewMode === 'grid') handleExpandPrompt(active);
-                      else openPrompt(active.id, null);
+                    const firstMatch = filteredPrompts[0];
+                    if (e.key === 'Enter' && firstMatch) {
+                      if (viewMode === 'grid') handleExpandPrompt(firstMatch);
+                      else openPrompt(firstMatch.id, null);
                     }
                     if (e.key === 'ArrowDown' && viewMode === 'list' && active) {
                       e.preventDefault();

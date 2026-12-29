@@ -31,6 +31,9 @@ interface Props {
 export function PromptPane({ prompt, categories, onBack, onEdit, onExpand, onFavorite, onDelete, onTag }: Props) {
   const [values, setValues] = useState(new Map<string, string>());
   const [status, setStatus] = useState('');
+  const [manualCopy, setManualCopy] = useState<{ raw: boolean; text: string } | null>(null);
+  const copyField = useRef<HTMLTextAreaElement>(null);
+  const copyAttempt = useRef(0);
   const form = useRef<HTMLFormElement>(null);
   const names = prompt.isTemplate ? extractVariables(prompt.content) : [];
   const index = categories.findIndex(c => c.id === prompt.categoryId);
@@ -41,19 +44,36 @@ export function PromptPane({ prompt, categories, onBack, onEdit, onExpand, onFav
     return () => window.clearTimeout(timeout);
   }, [status]);
 
+  useEffect(() => {
+    if (!manualCopy) return;
+    copyField.current?.focus();
+    copyField.current?.select();
+  }, [manualCopy]);
+
+  function resetCopy() {
+    copyAttempt.current++;
+    setManualCopy(null);
+    setStatus('');
+  }
+
+  useEffect(resetCopy, [prompt.content, prompt.isTemplate, values]);
+
   async function copy(raw = false) {
+    resetCopy();
+    const attempt = copyAttempt.current;
     const missing = names.findIndex(name => !values.get(name)?.trim());
     if (!raw && missing >= 0) {
       form.current?.querySelectorAll('input')[missing]?.focus();
       setStatus('Fill in the remaining variables first.');
       return;
     }
+    const text = raw || !names.length
+      ? prompt.content : renderTemplate(prompt.content, Object.fromEntries(values));
     try {
-      await navigator.clipboard.writeText(raw || !names.length
-        ? prompt.content : renderTemplate(prompt.content, Object.fromEntries(values)));
-      setStatus(raw ? 'Template copied' : 'Prompt copied');
+      await navigator.clipboard.writeText(text);
+      if (attempt === copyAttempt.current) setStatus(raw ? 'Template copied' : 'Prompt copied');
     } catch {
-      setStatus('Clipboard unavailable. Select and copy the text above.');
+      if (attempt === copyAttempt.current) setManualCopy({ raw, text });
     }
   }
 
@@ -95,7 +115,17 @@ export function PromptPane({ prompt, categories, onBack, onEdit, onExpand, onFav
           <button className="tool primary" type="submit">{status === 'Prompt copied' ? <Check /> : <Copy />} Copy prompt</button>
           {!!names.length && <button className="tool text-zinc-300" type="button" onClick={() => copy(true)}>Copy template</button>}
         </div>
-        <p className="mt-3 text-sm text-accent" role="status">{status}</p>
+        <p className="mt-3 text-sm text-accent" role="status">
+          {manualCopy ? 'Clipboard unavailable. Copy from the selected field below.' : status}
+        </p>
+        {manualCopy && (
+          <label className="block mt-3 text-sm">
+            {manualCopy.raw ? 'Raw template' : 'Prompt to copy'}
+            <textarea ref={copyField} readOnly rows={5} value={manualCopy.text}
+              onFocus={event => event.target.select()}
+              className="block w-full mt-2 p-3 rounded-lg bg-black-100 border border-black-300 text-base" />
+          </label>
+        )}
       </form>
     </div>
   </article>;

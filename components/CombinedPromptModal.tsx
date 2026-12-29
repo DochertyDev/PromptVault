@@ -43,29 +43,20 @@ export function CombinedPromptModal({
   const [isTemplate, setIsTemplate] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
 
+  const loadDraft = () => {
+    setTitle(prompt?.title ?? '');
+    setContent(prompt?.content ?? '');
+    setCategoryId(prompt?.categoryId ?? '');
+    setTags(prompt?.tags.join(', ') ?? '');
+    setIsTemplate(prompt?.isTemplate ?? false);
+    setIsFavorite(prompt?.isFavorite ?? false);
+  };
+
   useEffect(() => {
-    if (isOpen) {
-      if (prompt) {
-        setTitle(prompt.title);
-        setContent(prompt.content);
-        setCategoryId(prompt.categoryId);
-        setTags(prompt.tags.join(', '));
-        setIsTemplate(prompt.isTemplate);
-        setIsFavorite(prompt.isFavorite);
-        setIsEditing(mode === 'edit'); // Set editing mode based on prop
-        setCopied(false);
-      } else if (mode === 'edit') {
-        // Creating a new prompt
-        setTitle('');
-        setContent('');
-        setCategoryId('');
-        setTags('');
-        setIsTemplate(false);
-        setIsFavorite(false);
-        setIsEditing(true);
-        setCopied(false);
-      }
-    }
+    if (!isOpen) return;
+    loadDraft();
+    setIsEditing(mode === 'edit');
+    setCopied(false);
   }, [isOpen, prompt, mode]);
 
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -73,7 +64,19 @@ export function CombinedPromptModal({
     if (isOpen && !isEditing && mode === 'view') closeButton.current?.focus();
   }, [isOpen, isEditing, mode]);
 
-  if (!isOpen) return null;
+  // Wait for the draft before mounting an editor. Rendering a preview first can
+  // trigger remote Markdown images even in the phone's text-only edit mode.
+  if (!isOpen || (mode === 'edit' && !isEditing)) return null;
+
+  const requestClose = (returnToPreview = false) => {
+    if (saving) return;
+    const changed = title !== (prompt?.title ?? '') || content !== (prompt?.content ?? '') ||
+      tags !== (prompt?.tags.join(', ') ?? '') || categoryId !== (prompt?.categoryId ?? '') ||
+      isTemplate !== !!prompt?.isTemplate || isFavorite !== !!prompt?.isFavorite;
+    if (isEditing && changed && !window.confirm('Discard unsaved changes?')) return;
+    setIsEditing(false);
+    if (!returnToPreview) onClose();
+  };
 
   const handleCopy = () => {
     if (!prompt) return;
@@ -128,10 +131,7 @@ export function CombinedPromptModal({
       onKeyDown={event => {
         if (event.key !== 'Escape' || saving || event.nativeEvent.isComposing) return;
         event.stopPropagation();
-        const changed = title !== (prompt?.title ?? '') || content !== (prompt?.content ?? '') ||
-          tags !== (prompt?.tags.join(', ') ?? '') || categoryId !== (prompt?.categoryId ?? '') ||
-          isTemplate !== !!prompt?.isTemplate || isFavorite !== !!prompt?.isFavorite;
-        if (!isEditing || !changed || window.confirm('Discard unsaved changes?')) onClose();
+        requestClose();
       }}
       className="prompt-editor fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
       <div inert={saving} aria-busy={saving} className="bg-black-100 border border-black-300 w-full max-w-4xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
@@ -173,10 +173,7 @@ export function CombinedPromptModal({
             )}
           </div>
           <button
-            onClick={() => {
-              setIsEditing(false);
-              onClose();
-            }}
+            onClick={() => requestClose()}
             className="text-zinc-400 hover:text-white transition-colors flex-shrink-0"
             ref={closeButton} title="Close" aria-label="Back to prompt library"
           >
@@ -300,7 +297,7 @@ export function CombinedPromptModal({
           {isEditing ? (
             <>
               <button
-                onClick={() => mode === 'edit' ? onClose() : setIsEditing(false)}
+                onClick={() => requestClose(mode === 'view')}
                 className="px-4 py-2 rounded-lg text-zinc-300 hover:text-white hover:bg-black-200 transition-colors font-medium"
               >
                 Cancel
@@ -320,7 +317,7 @@ export function CombinedPromptModal({
           ) : prompt ? (
             <>
               <button
-                onClick={() => setIsEditing(true)}
+                onClick={() => { loadDraft(); setIsEditing(true); }}
                 className="px-4 py-2 rounded-lg text-zinc-300 hover:text-white hover:bg-black-200 transition-colors font-medium flex items-center gap-2"
               >
                 <Edit className="w-4 h-4" />
