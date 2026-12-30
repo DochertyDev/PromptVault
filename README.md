@@ -136,14 +136,25 @@ CI using Node.js 22 and the committed dependency lockfile.
 
 ### Development validation
 
-Run `npm test` for CSV import regression tests, `npx tsc --noEmit` for type checking,
-and `npm run build` for a production build. Tests use Node's built-in test runner
-and the project's TypeScript compiler; no additional test dependency is required.
+To reproduce the pull request checks, use Node.js 22 and Python 3.12.
+Run these commands from the repository root with a Python virtual environment active.
 
-For an optional phone layout check, run `npm run preview -- --host 127.0.0.1` after building.
-With Python Playwright and Chromium installed, run `python tests/workspace_browser.py`.
-Set `PREVIEW_PORT` if the preview uses another port and `CHROMIUM` for a system browser path.
-The check uses a fresh browser context, blocks third-party requests and exercises the bundled sample prompts.
+```sh
+npm ci
+npx tsc --noEmit
+node --test tests/*.test.mjs
+npm test
+npm run build
+python -m pip install -r tests/browser-requirements.txt
+python -m playwright install --only-shell chromium
+node tests/run-browser.mjs
+```
+
+`npm test` runs the CommonJS suites, including storage. The browser runner starts
+and stops a local preview of the production build at `/PromptVault/`. It runs
+each `tests/*_browser.py` script in isolation with synthetic data and blocks
+third-party requests. Set `PREVIEW_PORT` if port 4173 is occupied or `CHROMIUM`
+to use an existing browser executable instead of downloading Chromium.
 
 ### Using the library
 
