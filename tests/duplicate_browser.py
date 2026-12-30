@@ -1,6 +1,7 @@
 """Run against npm run preview with Python Playwright and Chromium."""
-import os
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+
+from browser_support import ORIGIN, local_context
 
 
 def check_duplicate(page):
@@ -10,7 +11,7 @@ def check_duplicate(page):
     def records():
         return page.evaluate("JSON.parse(localStorage.pv_prompts)")
 
-    page.goto(f"http://127.0.0.1:{os.getenv('PREVIEW_PORT', '4173')}/PromptVault/")
+    page.goto(ORIGIN + '/PromptVault/')
     raw = '## Outline\n\nWrite **about** {topic}.'
     title = page.get_by_label('Title', exact=True)
     content = page.get_by_label('Prompt content')
@@ -64,12 +65,9 @@ def check_duplicate(page):
 
 
 if __name__ == '__main__':
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM'))
-        for width in (390, 1366, 320):
-            page = browser.new_page(viewport={'width': width, 'height': 844},
-                                    has_touch=True, reduced_motion='reduce')
+    for width in (390, 1366, 320):
+        with local_context(has_touch=True, reduced_motion='reduce', viewport={'width': width, 'height': 844}) as context:
+            page = context.new_page()
             check_duplicate(page)
             page.close()
             print('Duplicate checks passed at width', width)
-        browser.close()

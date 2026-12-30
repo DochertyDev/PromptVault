@@ -1,6 +1,47 @@
-"""Optional smoke check for the production preview. Requires Python Playwright and Chromium."""
+"""Smoke check for the production preview. Requires Python Playwright and Chromium."""
 import os
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+
+from browser_support import ORIGIN, local_context
+
+
+def check_search(page):
+    search = page.get_by_label('Search prompts')
+    sort = page.get_by_label('Sort prompts')
+    rows = page.locator('.prompt-row button')
+    favorites = page.get_by_title('Show Favorites')
+    favorites.click()
+    search.fill('Blog Post Outline')
+    expect(rows).to_have_count(0)
+    count = page.get_by_role('heading', name='All Prompts').locator('span')
+    expect(count).to_have_text('0')
+    expect(page.get_by_text('No prompts found')).to_be_visible()
+    search.press('Enter')
+    expect(page.locator('article')).to_be_hidden()
+    favorites.click()
+    search.fill('a')
+    for order, first in [('az', 'Blog Post Outline'), ('za', 'React Component Generator')]:
+        sort.select_option(order)
+        expect(rows).to_have_count(2)
+        expect(count).to_have_text('2')
+        expect(rows.first).to_have_accessible_name(first)
+        search.press('Enter')
+        expect(page.locator('article h1')).to_have_text(first)
+
+    sidebar = page.locator('aside')
+    # The collapsed drawer must give space back to the results. A changed
+    # toggle alone misses production builds with missing responsive CSS.
+    expanded = sidebar.evaluate('el => el.offsetWidth')
+    page.get_by_title('Collapse sidebar').click()
+    expect(page.get_by_title('Expand sidebar')).to_be_visible()
+    page.wait_for_function("width => document.querySelector('aside').offsetWidth < width", arg=expanded)
+    page.get_by_title('Expand sidebar').click()
+    page.wait_for_function("width => document.querySelector('aside').offsetWidth === width", arg=expanded)
+    for label in ('Coding', 'react'):
+        sidebar.get_by_text(label, exact=True).click()
+        search.fill('Blog Post Outline')
+        expect(rows).to_have_count(0)
+        page.get_by_role('button', name='Clear search and filters').click()
 
 
 def check_reader(page):
@@ -141,7 +182,8 @@ def check_quick_copy(page):
         topic.press('Control+k')
         expect(topic).to_be_focused()
         assert page.evaluate('writes.length') == 1
-        reader.get_by_role('button', name='Edit', exact=True).click()
+        edit = reader.get_by_role('button', name='Edit', exact=True)
+        edit.click()
         title = page.get_by_label('Title', exact=True)
         title.press('Control+k')
         expect(title).to_be_focused()
@@ -149,6 +191,8 @@ def check_quick_copy(page):
         expect(title).to_be_focused()
         assert page.evaluate('writes.length') == 1
         page.keyboard.press('Escape')
+        # Closing the editor restores focus on the next animation frame.
+        expect(edit).to_be_focused()
         if width == 390:
             topic.press('Escape')
             expect(blog).to_be_focused()
@@ -322,13 +366,14 @@ def check_clipboard(page):
     button('Run').click()
     button('Next').click()
     topic = page.get_by_placeholder('Enter topic', exact=True)
+    value += '\nSecond line'
     topic.fill(value)
 
     def same_step():
         expect(topic).to_have_value(value)
         expect(page.get_by_text('Step 2 of 2')).to_be_visible()
 
-    assert recover(button('Copy'), 'Step 2 copied', same_step) == output
+    assert recover(button('Copy'), 'Step 2 copied', same_step) == raw.replace('{topic}', value)
     same_step()
     button('Copy').click()
     button('Previous').click()
@@ -338,22 +383,11 @@ def check_clipboard(page):
 
 
 def check():
-    origin = f"http://127.0.0.1:{int(os.getenv('PREVIEW_PORT', '4173'))}"
-    errors = []
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM'))
-        page = browser.new_page(has_touch=True, reduced_motion='reduce')
-        page.on('pageerror', lambda error: errors.append(str(error)))
-
-        def local_only(route):
-            if route.request.url.startswith(origin + '/'):
-                route.continue_()
-            else:
-                errors.append(route.request.url)
-                route.abort()
-
-        page.route('**/*', local_only)
-        page.goto(origin + '/PromptVault/')
+    with local_context(has_touch=True, reduced_motion='reduce') as context:
+        page = context.new_page()
+        page.goto(ORIGIN + '/PromptVault/')
+        check_search(page)
+        page.reload()
         check_clipboard(page)
         page.reload()
         search = page.get_by_label('Search prompts')
@@ -364,8 +398,10 @@ def check():
             menu = page.get_by_title('Open menu')
             menu.press('Enter')
             expect(page.get_by_title('Close menu')).to_be_focused()
+            expect(page.locator('aside')).to_be_in_viewport(ratio=0.95)
             page.keyboard.press('Escape')
             expect(menu).to_be_focused()
+            expect(page.locator('aside')).not_to_be_in_viewport()
             page.keyboard.press('Control+k')
             expect(search).to_be_focused()
             search.press('ArrowDown')
@@ -408,8 +444,6 @@ def check():
         expect(page.get_by_label('Category name', exact=True)).to_be_focused()
         page.keyboard.press('Escape')
         expect(rename).to_be_visible()
-        assert not errors, errors
-        browser.close()
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 """Run against npm run preview with Python Playwright and Chromium."""
-import os
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
+
+from browser_support import ORIGIN, local_context
 
 
 def button(scope, name):
@@ -51,12 +52,14 @@ def check_dialogs(page):
     edit.press('Enter')
     category = page.get_by_label('Category', exact=True)
     expect(category).to_have_accessible_description('Writing')
+    editor.evaluate("el => el.addEventListener('submit', () => el.dataset.submitted = 'yes')")
     category.press('Enter')
     key('Tab')  # Select a category
     key('Tab')  # Coding
     key('Enter')
     expect(category).to_be_focused()
     expect(category).to_have_accessible_description('Coding')
+    expect(editor).not_to_have_attribute('data-submitted', 'yes')
     title.fill('Discard this')
     button(page, 'Cancel').tap()
     expect(edit).to_be_focused()
@@ -136,7 +139,19 @@ def check_dialogs(page):
 
     if page.viewport_size['width'] < 960:
         button(page, 'Back to library').press('Enter')
+    new.press('Enter')
+    expect(title).to_have_value('')
+    expect(page.get_by_label('Prompt content', exact=True)).to_have_value('')
+    button(page, 'Cancel').tap()
+    expect(new).to_be_focused()
+
     button(page, 'Grid view').press('Enter')
+    if page.viewport_size['width'] < 768:
+        # Check before focus or hover can reveal the grid actions.
+        for action in ('Edit', 'Delete'):
+            control = page.locator('.results').get_by_title(action, exact=True)
+            expect(control.locator('..')).to_have_css('opacity', '1')
+            control.tap(trial=True)
     search.press('Enter')
     expect(button(preview, 'Back to prompt library')).to_be_focused()
     key('Escape')
@@ -156,14 +171,10 @@ def check_dialogs(page):
 
 
 if __name__ == '__main__':
-    port = int(os.getenv('PREVIEW_PORT', '4173'))
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=os.getenv('CHROMIUM'))
-        for width in (390, 1366):
-            page = browser.new_page(viewport={'width': width, 'height': 844},
-                                    has_touch=True, reduced_motion='reduce')
-            page.goto(f'http://127.0.0.1:{port}/PromptVault/')
+    for width in (390, 1366):
+        with local_context(has_touch=True, reduced_motion='reduce', viewport={'width': width, 'height': 844}) as context:
+            page = context.new_page()
+            page.goto(ORIGIN + '/PromptVault/')
             check_dialogs(page)
             page.close()
             print('Dialog checks passed at width', width)
-        browser.close()
