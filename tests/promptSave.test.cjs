@@ -7,7 +7,7 @@ const { create, act } = require('react-test-renderer');
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-test('a pending prompt save blocks edits and a conflict unlocks the same draft', async () => {
+function loadModal() {
   const fileName = 'components/CombinedPromptModal.tsx';
   const compiled = ts.transpileModule(fs.readFileSync(fileName, 'utf8'), {
     fileName,
@@ -17,6 +17,34 @@ test('a pending prompt save blocks edits and a conflict unlocks the same draft',
   const load = name => name.startsWith('./') ? { CustomSelect: () => null, MarkdownEditor: () => null } :
     name.endsWith('markdownDetection') ? { hasMarkdownSyntax: () => false } : require(name);
   new Function('require', 'exports', compiled)(load, modal);
+  return modal;
+}
+
+test('duplicate submits only draft fields and preserves untouched imported tags', async () => {
+  const modal = loadModal();
+  const prompt = {
+    id: 'original', title: 'Plan', content: '**Draft** {topic}', categoryId: 'writing',
+    tags: ['one, two', 'three'], isTemplate: true, isFavorite: true,
+    createdAt: 1, updatedAt: 2, usageCount: 4,
+  };
+  let root, submitted;
+  await act(() => {
+    root = create(React.createElement(modal.CombinedPromptModal, {
+      isOpen: true, mode: 'duplicate', categories: [], prompt,
+      onSave: async data => { submitted = data; return false; },
+      onClose: () => assert.fail('draft closed'),
+    }));
+  });
+  await act(async () => { await root.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
+  assert.deepEqual(submitted, {
+    id: undefined, title: 'Copy of Plan', content: prompt.content, categoryId: 'writing',
+    tags: prompt.tags, isTemplate: true, isFavorite: false,
+  });
+  await act(() => root.unmount());
+});
+
+test('a pending prompt save blocks edits and a conflict unlocks the same draft', async () => {
+  const modal = loadModal();
   let root, finish;
   const pending = new Promise(resolve => { finish = resolve; });
   await act(() => {

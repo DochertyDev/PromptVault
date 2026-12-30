@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Braces, Check, ChevronLeft, Copy, Maximize2, Pencil, Star, Trash2 } from 'lucide-react';
+import { Braces, Check, ChevronLeft, Copy, CopyPlus, Maximize2, Pencil, Star, Trash2 } from 'lucide-react';
 import { useClipboard } from './CopyButton';
 import type { Category, Prompt } from '../types';
 import { extractVariables, renderTemplate } from '../utils/templateVariables';
@@ -23,6 +23,7 @@ interface Props {
   prompt: Prompt;
   categories: Category[];
   onBack: () => void;
+  onDuplicate: (prompt: Prompt) => void;
   onEdit: (prompt: Prompt) => void;
   onExpand: (prompt: Prompt) => void;
   onFavorite: (id: string) => void;
@@ -30,7 +31,7 @@ interface Props {
   onTag: (tag: string) => void;
 }
 
-export function PromptPane({ copyButton, prompt, categories, onBack, onEdit, onExpand, onFavorite, onDelete, onTag }: Props) {
+export function PromptPane({ copyButton, prompt, categories, onBack, onDuplicate, onEdit, onExpand, onFavorite, onDelete, onTag }: Props) {
   const { busy, write } = useClipboard();
   const [values, setValues] = useState(new Map<string, string>());
   const [status, setStatus] = useState('');
@@ -95,7 +96,10 @@ export function PromptPane({ copyButton, prompt, categories, onBack, onEdit, onE
       <button className="tool" title="Favorite" aria-pressed={prompt.isFavorite} onClick={() => onFavorite(prompt.id)}>
         <Star fill={prompt.isFavorite ? 'currentColor' : 'none'} />
       </button>
-      <button className="tool border border-black-300 ml-2" onClick={() => onEdit(prompt)}><Pencil /> Edit</button>
+      <button className="tool" title="Duplicate" aria-label="Duplicate" onClick={() => onDuplicate(prompt)}>
+        <CopyPlus /><span className="hidden sm:inline">Duplicate</span>
+      </button>
+      <button className="tool border border-black-300 sm:ml-2" onClick={() => onEdit(prompt)}><Pencil /> Edit</button>
     </header>
     <div className="prompt-sheet">
       <div className="flex flex-wrap gap-x-3 gap-y-1 items-center text-sm text-zinc-400">

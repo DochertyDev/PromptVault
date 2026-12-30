@@ -18,7 +18,7 @@ interface CombinedPromptModalProps {
   onClose: () => void;
   onSave: (promptData: Omit<Prompt, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }) => Promise<boolean>;
   onTemplateRequest?: (prompt: Prompt) => void;
-  mode?: 'view' | 'edit';
+  mode?: 'view' | 'edit' | 'duplicate';
 }
 
 export function CombinedPromptModal({
@@ -44,19 +44,24 @@ export function CombinedPromptModal({
   const [isTemplate, setIsTemplate] = useState(false);
   const [isFavorite, setIsFavorite] = useState(false);
 
+  const duplicating = mode === 'duplicate';
+  const initialTitle = duplicating && prompt ? `Copy of ${prompt.title}` : prompt?.title ?? '';
+  const initialTags = prompt?.tags.join(', ') ?? '';
+  const initialFavorite = !duplicating && !!prompt?.isFavorite;
+
   const loadDraft = () => {
-    setTitle(prompt?.title ?? '');
+    setTitle(initialTitle);
     setContent(prompt?.content ?? '');
     setCategoryId(prompt?.categoryId ?? '');
-    setTags(prompt?.tags.join(', ') ?? '');
+    setTags(initialTags);
     setIsTemplate(prompt?.isTemplate ?? false);
-    setIsFavorite(prompt?.isFavorite ?? false);
+    setIsFavorite(initialFavorite);
   };
 
   useEffect(() => {
     if (!isOpen) return;
     loadDraft();
-    setIsEditing(mode === 'edit');
+    setIsEditing(mode !== 'view');
   }, [isOpen, prompt, mode]);
 
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -66,13 +71,13 @@ export function CombinedPromptModal({
 
   // Wait for the draft before mounting an editor. Rendering a preview first can
   // trigger remote Markdown images even in the phone's text-only edit mode.
-  if (!isOpen || (mode === 'edit' && !isEditing)) return null;
+  if (!isOpen || (mode !== 'view' && !isEditing)) return null;
 
   const requestClose = (returnToPreview = false) => {
     if (saving) return;
-    const changed = title !== (prompt?.title ?? '') || content !== (prompt?.content ?? '') ||
-      tags !== (prompt?.tags.join(', ') ?? '') || categoryId !== (prompt?.categoryId ?? '') ||
-      isTemplate !== !!prompt?.isTemplate || isFavorite !== !!prompt?.isFavorite;
+    const changed = title !== initialTitle || content !== (prompt?.content ?? '') ||
+      tags !== initialTags || categoryId !== (prompt?.categoryId ?? '') ||
+      isTemplate !== !!prompt?.isTemplate || isFavorite !== initialFavorite;
     if (isEditing && changed && !window.confirm('Discard unsaved changes?')) return;
     setIsEditing(false);
     if (!returnToPreview) onClose();
@@ -85,11 +90,14 @@ export function CombinedPromptModal({
     }
     setSaving(true);
     const saved = await onSave({
-      id: prompt?.id,
+      id: duplicating ? undefined : prompt?.id,
       title,
       content,
       categoryId,
-      tags: tags.split(',').map(t => t.trim()).filter(Boolean),
+      // Imported tags may themselves contain commas.
+      tags: duplicating && prompt && tags === initialTags
+        ? [...prompt.tags]
+        : tags.split(',').map(t => t.trim()).filter(Boolean),
       isFavorite,
       isTemplate
     }).finally(() => setSaving(false));

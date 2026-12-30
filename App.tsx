@@ -196,7 +196,7 @@ const App: React.FC = () => {
 
   const [promptModalOpen, setPromptModalOpen] = useState(false);
   const [promptModalPrompt, setPromptModalPrompt] = useState<Prompt | null>(null);
-  const [promptModalMode, setPromptModalMode] = useState<'view' | 'edit'>('view');
+  const [promptModalMode, setPromptModalMode] = useState<'view' | 'edit' | 'duplicate'>('view');
   const [selectedPromptIds, setSelectedPromptIds] = useState<Set<string>>(new Set());
   const [showTemplateVariableModal, setShowTemplateVariableModal] = useState(false);
   const [templateToFill, setTemplateFill] = useState<Prompt | null>(null);
@@ -478,9 +478,9 @@ const App: React.FC = () => {
     if (window.confirm('Are you sure you want to delete this prompt?')) await deletePrompts(new Set([id]));
   };
 
-  const handleEditPrompt = (prompt: Prompt) => {
+  const handleEditPrompt = (prompt: Prompt, mode: 'edit' | 'duplicate' = 'edit') => {
     setPromptModalPrompt(prompt);
-    setPromptModalMode('edit');
+    setPromptModalMode(mode);
     editorTrigger.current = document.activeElement as HTMLElement | null;
     setPromptModalOpen(true);
   };
@@ -1089,6 +1089,7 @@ const App: React.FC = () => {
               </div>
             </section>
             {viewMode === 'list' && active && <PromptPane copyButton={copyButton} key={active.id} prompt={active} categories={categories}
+              onDuplicate={prompt => handleEditPrompt(prompt, 'duplicate')}
               onBack={closeReader} onEdit={handleEditPrompt} onExpand={handleExpandPrompt}
               onFavorite={handleToggleFavorite} onDelete={handleDeletePrompt}
               onTag={tag => { handleTagClick(tag); setReading(false); }} />}
